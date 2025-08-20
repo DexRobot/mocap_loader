@@ -34,9 +34,9 @@ from mano_dataset import MANOTrajectoryDataset, create_dataloader
 # Create dataset
 dataset = MANOTrajectoryDataset(
     base_path="/path/to/mocap/data",
-    collectors=["s01", "s02"],
-    object_types=["cube2"],
-    action_ids=["01", "02", "03"],
+    operators=["s01", "s02"],
+    objects=["cube2"],
+    manipulation_types=["01", "02", "03"],
     sequence_length=100,  # Optional: fixed length for batching
     device="cuda",
     cache_size=50
@@ -66,9 +66,9 @@ The dataset expects the following directory structure:
 
 ```
 base_path/
-├── s01/                    # Collector ID
-│   ├── cube2/             # Object type
-│   │   ├── cube2_01_001/  # {object}_{action}_{sequence}
+├── s01/                    # Operator ID
+│   ├── cube2/             # Object
+│   │   ├── cube2_01_001/  # {object}_{manipulation_type}_{sequence}
 │   │   │   └── cube2_01_001_mano.npy
 │   │   └── ...
 │   └── cylinder/
@@ -129,15 +129,15 @@ train_loader = create_dataloader(splits['train'])
 val_loader = create_dataloader(splits['val'])
 ```
 
-### Action-Balanced Sampling
+### Manipulation-Balanced Sampling
 
 ```python
-from mano_dataset.utils import create_action_balanced_sampler
+from mano_dataset.utils import create_manipulation_balanced_sampler
 
 # Create balanced sampler
-sampler = create_action_balanced_sampler(
+sampler = create_manipulation_balanced_sampler(
     dataset,
-    samples_per_action=10
+    samples_per_manipulation=10
 )
 
 # Use with dataloader

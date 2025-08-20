@@ -15,9 +15,9 @@ def old_style_loading():
     # Initialize batch loader
     batch_loader = BatchMocapDataLoader(
         base_path="/data",
-        collector="s02",
-        object_type="cube2",
-        actions=["01", "02"],
+        collector="s02",  # Note: single collector
+        object_type="cube2",  # Note: single object type
+        actions=["01", "02"],  # Note: called 'actions'
         device="cuda:0",
         max_cached_trajectories=50,
         include_suffix_files=True
@@ -59,9 +59,9 @@ def new_style_loading():
     # Initialize dataset (replaces BatchMocapDataLoader)
     dataset = MANOTrajectoryDataset(
         base_path="/data",
-        collectors=["s02"],  # Now a list
-        object_types=["cube2"],  # Now a list
-        action_ids=["01", "02"],  # Renamed from 'actions'
+        operators=["s02"],  # Now called 'operators' and is a list
+        objects=["cube2"],  # Now called 'objects' and is a list
+        manipulation_types=["01", "02"],  # Renamed from 'actions' to 'manipulation_types'
         device="cuda:0",
         cache_size=50,  # Replaces max_cached_trajectories
         include_suffix_files=True
@@ -111,7 +111,7 @@ def parallel_loading_example():
     # Create dataset
     dataset = MANOTrajectoryDataset(
         base_path="/data",
-        collectors=["s01", "s02"],
+        operators=["s01", "s02"],
         sequence_length=100,  # Fixed length for batching
     )
     
@@ -153,7 +153,7 @@ def trajectory_manager_migration():
     
     dataset = MANOTrajectoryDataset(
         base_path="/data",
-        collectors=["s01", "s02"],
+        operators=["s01", "s02"],
     )
     
     # Old style: TrajectoryManager assigned trajectories to environments
@@ -178,12 +178,12 @@ def trajectory_manager_migration():
         info = dataset.get_trajectory_info(env_indices_random[env_id])
         print(f"  Env {env_id}: {info['trajectory_name']}")
     
-    # Option 3: Action-specific assignment
-    print("\nAction-specific assignment:")
-    action_01_indices = dataset.filter_by_action("01")
-    if action_01_indices:
-        env_subset = Subset(dataset, action_01_indices)
-        print(f"  Created subset with {len(env_subset)} trajectories for action '01'")
+    # Option 3: Manipulation-type-specific assignment
+    print("\nManipulation-type-specific assignment:")
+    manipulation_01_indices = dataset.filter_by_manipulation("01")
+    if manipulation_01_indices:
+        env_subset = Subset(dataset, manipulation_01_indices)
+        print(f"  Created subset with {len(env_subset)} trajectories for manipulation type '01'")
 
 
 def main():

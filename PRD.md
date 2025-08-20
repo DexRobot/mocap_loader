@@ -28,9 +28,9 @@ A clean PyTorch Dataset implementation that:
 **Directory Structure:**
 ```
 base_path/
-├── s01/                    # Collector ID
-│   ├── cube2/             # Object type
-│   │   ├── cube2_01_001/  # {object}_{action}_{sequence}
+├── s01/                    # Operator ID
+│   ├── cube2/             # Object
+│   │   ├── cube2_01_001/  # {object}_{manipulation_type}_{sequence}
 │   │   │   └── cube2_01_001_mano.npy
 │   │   ├── cube2_01_002/
 │   │   │   └── cube2_01_002_mano.npy
@@ -65,9 +65,9 @@ class MANOTrajectoryDataset(torch.utils.data.Dataset):
     def __init__(
         self,
         base_path: str,
-        collectors: List[str] = None,  # e.g., ["s01", "s02"]
-        object_types: List[str] = None,  # e.g., ["cube2", "cylinder"]
-        action_ids: List[str] = None,    # e.g., ["01", "02", "03"]
+        operators: List[str] = None,  # e.g., ["s01", "s02"]
+        objects: List[str] = None,  # e.g., ["cube2", "cylinder"]
+        manipulation_types: List[str] = None,    # e.g., ["01", "02", "03"]
         sequence_length: int = None,     # Truncate/pad to fixed length
         device: str = "cpu"
     )
@@ -85,7 +85,7 @@ class MANOTrajectoryDataset(torch.utils.data.Dataset):
                 'hand_rot': Tensor[T, 3],        # Global rotation
                 'object_pose': Tensor[T, 7],     # Position + quaternion
                 'trajectory_id': str,            # Unique trajectory identifier
-                'metadata': Dict                 # Action ID, collector, etc.
+                'metadata': Dict                 # Manipulation type, operator, etc.
             }
         """
 ```

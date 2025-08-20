@@ -97,36 +97,36 @@ def split_dataset(
     }
 
 
-def create_action_balanced_sampler(
+def create_manipulation_balanced_sampler(
     dataset: MANOTrajectoryDataset,
-    samples_per_action: int = 10,
+    samples_per_manipulation: int = 10,
 ) -> torch.utils.data.Sampler:
-    """Create a sampler that balances samples across action types.
+    """Create a sampler that balances samples across manipulation types.
     
     Args:
         dataset: MANOTrajectoryDataset instance
-        samples_per_action: Number of samples per action per epoch
+        samples_per_manipulation: Number of samples per manipulation type per epoch
         
     Returns:
         Sampler that yields balanced batches
     """
-    # Group indices by action
-    action_indices = {}
+    # Group indices by manipulation type
+    manipulation_indices = {}
     for idx in range(len(dataset)):
         info = dataset.get_trajectory_info(idx)
-        action_id = info['action_id']
-        if action_id not in action_indices:
-            action_indices[action_id] = []
-        action_indices[action_id].append(idx)
+        manipulation_type = info['manipulation_type']
+        if manipulation_type not in manipulation_indices:
+            manipulation_indices[manipulation_type] = []
+        manipulation_indices[manipulation_type].append(idx)
     
     # Create balanced sample list
     indices = []
-    for action_id, action_idx_list in action_indices.items():
+    for manipulation_type, manipulation_idx_list in manipulation_indices.items():
         # Sample with replacement if needed
-        if len(action_idx_list) < samples_per_action:
-            sampled = random.choices(action_idx_list, k=samples_per_action)
+        if len(manipulation_idx_list) < samples_per_manipulation:
+            sampled = random.choices(manipulation_idx_list, k=samples_per_manipulation)
         else:
-            sampled = random.sample(action_idx_list, samples_per_action)
+            sampled = random.sample(manipulation_idx_list, samples_per_manipulation)
         indices.extend(sampled)
     
     # Shuffle final indices
@@ -194,27 +194,27 @@ def get_dataset_statistics(dataset: MANOTrajectoryDataset) -> Dict[str, Any]:
     """
     stats = {
         'num_trajectories': len(dataset),
-        'collectors': set(),
-        'object_types': set(),
-        'action_ids': set(),
+        'operators': set(),
+        'objects': set(),
+        'manipulation_types': set(),
         'sequence_lengths': [],
     }
     
     # Collect statistics
     for idx in range(len(dataset)):
         info = dataset.get_trajectory_info(idx)
-        stats['collectors'].add(info['collector'])
-        stats['object_types'].add(info['object_type'])
-        stats['action_ids'].add(info['action_id'])
+        stats['operators'].add(info['operator'])
+        stats['objects'].add(info['object'])
+        stats['manipulation_types'].add(info['manipulation_type'])
         
         # Get sequence length (expensive - loads data)
         sample = dataset[idx]
         stats['sequence_lengths'].append(sample['sequence_length'])
     
     # Convert sets to sorted lists
-    stats['collectors'] = sorted(list(stats['collectors']))
-    stats['object_types'] = sorted(list(stats['object_types']))
-    stats['action_ids'] = sorted(list(stats['action_ids']))
+    stats['operators'] = sorted(list(stats['operators']))
+    stats['objects'] = sorted(list(stats['objects']))
+    stats['manipulation_types'] = sorted(list(stats['manipulation_types']))
     
     # Compute sequence length statistics
     import numpy as np
@@ -228,7 +228,7 @@ def get_dataset_statistics(dataset: MANOTrajectoryDataset) -> Dict[str, Any]:
     }
     del stats['sequence_lengths']  # Remove raw data
     
-    # Get action distribution
-    stats['action_distribution'] = dataset.get_action_distribution()
+    # Get manipulation type distribution
+    stats['manipulation_distribution'] = dataset.get_manipulation_distribution()
     
     return stats

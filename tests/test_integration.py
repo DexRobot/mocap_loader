@@ -53,9 +53,9 @@ def test_training_pipeline():
     
     dataset = MANOTrajectoryDataset(
         base_path=base_path,
-        collectors=["s02"],
-        object_types=["cube2"],
-        action_ids=["01"],
+        operators=["s02"],
+        objects=["cube2"],
+        manipulation_types=["01"],
         sequence_length=100,  # Fixed for batching
         device="cpu",
     )
@@ -129,9 +129,9 @@ def test_data_augmentation():
     # Create dataset
     dataset = MANOTrajectoryDataset(
         base_path=base_path,
-        collectors=["s02"],
-        object_types=["cube2"],
-        action_ids=["01"],
+        operators=["s02"],
+        objects=["cube2"],
+        manipulation_types=["01"],
         sequence_length=150,
         device="cpu",
     )
@@ -179,9 +179,9 @@ def test_multi_gpu_loading():
     # Create dataset
     dataset = MANOTrajectoryDataset(
         base_path=base_path,
-        collectors=["s02"],
-        object_types=["cube2"],
-        action_ids=["01", "02"],
+        operators=["s02"],
+        objects=["cube2"],
+        manipulation_types=["01", "02"],
         sequence_length=100,
         device="cpu",  # Keep on CPU for DataLoader
     )
@@ -234,9 +234,9 @@ def test_memory_efficiency():
     # Create dataset with caching
     dataset = MANOTrajectoryDataset(
         base_path=base_path,
-        collectors=["s02"],
-        object_types=["cube2"],
-        action_ids=["01"],
+        operators=["s02"],
+        objects=["cube2"],
+        manipulation_types=["01"],
         sequence_length=100,
         device="cpu",
         cache_size=10,  # Small cache for testing
@@ -280,23 +280,23 @@ def test_error_handling():
     
     base_path = "/mnt/nas/Dataset_project/raw_data/npy_mo_cap"
     
-    # Test invalid collector
+    # Test invalid operator
     try:
         dataset = MANOTrajectoryDataset(
             base_path=base_path,
-            collectors=["s99"],  # Non-existent collector
+            operators=["s99"],  # Non-existent operator
             device="cpu",
         )
-        print("ERROR: Should have raised exception for invalid collector")
+        print("ERROR: Should have raised exception for invalid operator")
     except FileNotFoundError as e:
-        print(f"✓ Correctly raised error for invalid collector: {e}")
+        print(f"✓ Correctly raised error for invalid operator: {e}")
     
     # Test invalid object type
     try:
         dataset = MANOTrajectoryDataset(
             base_path=base_path,
-            collectors=["s02"],
-            object_types=["invalid_object"],  # Non-existent object
+            operators=["s02"],
+            objects=["invalid_object"],  # Non-existent object
             device="cpu",
         )
         print("ERROR: Should have raised exception for invalid object")
@@ -307,9 +307,9 @@ def test_error_handling():
     try:
         dataset = MANOTrajectoryDataset(
             base_path=base_path,
-            collectors=["s02"],
-            object_types=["cube2"],
-            action_ids=["999"],  # Non-existent action
+            operators=["s02"],
+            objects=["cube2"],
+            manipulation_types=["999"],  # Non-existent manipulation type
             device="cpu",
         )
         print("ERROR: Should have raised exception for no matching trajectories")

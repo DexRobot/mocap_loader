@@ -16,15 +16,15 @@ def main():
         print("Please update base_path with your data location.")
         base_path = "/path/to/mocap/data"  # Update this path
     
-    # Create dataset with specific collectors and objects
+    # Create dataset with specific operators and objects
     print("Creating dataset...")
     print(f"Using data from: {base_path}")
     
     dataset = MANOTrajectoryDataset(
         base_path=base_path,
-        collectors=["s02"],          # Specific collectors (s02 has most data)
-        object_types=["cube2"],      # Specific object types
-        action_ids=["01", "02", "03"],  # Specific actions
+        operators=["s02"],          # Specific operators (s02 has most data)
+        objects=["cube2"],          # Specific objects
+        manipulation_types=["01", "02", "03"],  # Specific manipulation types
         sequence_length=100,          # Fixed sequence length (optional)
         device="cpu",                # Keep on CPU for DataLoader compatibility
         cache_size=50,
@@ -33,8 +33,8 @@ def main():
     print(f"\nDataset created with {len(dataset)} trajectories")
     
     # Get information about the dataset
-    action_dist = dataset.get_action_distribution()
-    print(f"Action distribution: {action_dist}")
+    manipulation_dist = dataset.get_manipulation_distribution()
+    print(f"Manipulation type distribution: {manipulation_dist}")
     
     # Access a single trajectory
     print("\n--- Single Trajectory Example ---")
@@ -74,19 +74,19 @@ def main():
         if i >= 2:
             break
     
-    # Filter trajectories by action
-    print("\n--- Filtering by Action ---")
-    action_01_indices = dataset.filter_by_action("01")
-    print(f"Found {len(action_01_indices)} trajectories with action '01'")
+    # Filter trajectories by manipulation type
+    print("\n--- Filtering by Manipulation Type ---")
+    manipulation_01_indices = dataset.filter_by_manipulation("01")
+    print(f"Found {len(manipulation_01_indices)} trajectories with manipulation type '01'")
     
-    if action_01_indices:
-        # Create a subset for specific action
+    if manipulation_01_indices:
+        # Create a subset for specific manipulation type
         from torch.utils.data import Subset
-        action_subset = Subset(dataset, action_01_indices)
-        action_loader = create_dataloader(action_subset, batch_size=2)
+        manipulation_subset = Subset(dataset, manipulation_01_indices)
+        manipulation_loader = create_dataloader(manipulation_subset, batch_size=2)
         
-        batch = next(iter(action_loader))
-        print(f"Sample batch from action '01' subset:")
+        batch = next(iter(manipulation_loader))
+        print(f"Sample batch from manipulation type '01' subset:")
         print(f"  Metadata: {batch['metadata']}")
     
     # Demonstrate caching efficiency

@@ -9,7 +9,7 @@ import time
 from mano_dataset import MANOTrajectoryDataset, create_dataloader
 from mano_dataset.utils import (
     split_dataset,
-    create_action_balanced_sampler,
+    create_manipulation_balanced_sampler,
     collate_variable_length,
     get_dataset_statistics,
 )
@@ -22,18 +22,18 @@ def create_test_dataset():
     base_path = Path(temp_dir)
     
     # Create simple structure for testing
-    collectors = ["s01"]
-    object_types = ["cube2"]
+    operators = ["s01"]
+    objects = ["cube2"]
     actions = ["01", "02", "03"]
     sequences_per_action = 4
     
-    for collector in collectors:
-        for obj_type in object_types:
+    for operator in operators:
+        for obj in objects:
             for action in actions:
                 for seq in range(sequences_per_action):
                     # Create trajectory directory
-                    traj_name = f"{obj_type}_{action}_{seq:03d}"
-                    traj_dir = base_path / collector / obj_type / traj_name
+                    traj_name = f"{obj}_{action}_{seq:03d}"
+                    traj_dir = base_path / operator / obj / traj_name
                     traj_dir.mkdir(parents=True, exist_ok=True)
                     
                     # Create NPY file
@@ -170,7 +170,7 @@ def test_dataset_splitting(create_test_dataset):
     assert len(all_indices) == total
 
 
-def test_action_balanced_sampler(create_test_dataset):
+def test_manipulation_balanced_sampler(create_test_dataset):
     """Test action-balanced sampling."""
     # Need fixed sequence length
     from mano_dataset import MANOTrajectoryDataset
@@ -179,9 +179,9 @@ def test_action_balanced_sampler(create_test_dataset):
         sequence_length=100,
     )
     
-    sampler = create_action_balanced_sampler(
+    sampler = create_manipulation_balanced_sampler(
         dataset,
-        samples_per_action=2,
+        samples_per_manipulation=2,
     )
     
     # Create loader with sampler
@@ -192,16 +192,16 @@ def test_action_balanced_sampler(create_test_dataset):
     )
     
     # Collect action IDs
-    action_counts = {}
+    manipulation_counts = {}
     for batch in loader:
         # When batched, metadata becomes a dict of lists
         # Since batch_size=1, we get the first item from the list
-        action_id = batch['metadata']['action_id'][0]
-        action_counts[action_id] = action_counts.get(action_id, 0) + 1
+        manipulation_type = batch['metadata']['manipulation_type'][0]
+        manipulation_counts[manipulation_type] = manipulation_counts.get(manipulation_type, 0) + 1
     
     # Should have balanced samples
-    for action_id in action_counts:
-        assert action_counts[action_id] == 2
+    for manipulation_type in manipulation_counts:
+        assert manipulation_counts[manipulation_type] == 2
 
 
 def test_variable_length_collate(create_test_dataset):
@@ -247,17 +247,17 @@ def test_dataset_statistics(create_test_dataset):
     
     # Check required fields
     assert 'num_trajectories' in stats
-    assert 'collectors' in stats
-    assert 'object_types' in stats
-    assert 'action_ids' in stats
+    assert 'operators' in stats
+    assert 'objects' in stats
+    assert 'manipulation_types' in stats
     assert 'sequence_stats' in stats
-    assert 'action_distribution' in stats
+    assert 'manipulation_distribution' in stats
     
     # Check statistics correctness
     assert stats['num_trajectories'] == len(dataset)
-    assert stats['collectors'] == ['s01']
-    assert stats['object_types'] == ['cube2']
-    assert set(stats['action_ids']) == {'01', '02', '03'}
+    assert stats['operators'] == ['s01']
+    assert stats['objects'] == ['cube2']
+    assert set(stats['manipulation_types']) == {'01', '02', '03'}
     
     # Check sequence statistics
     seq_stats = stats['sequence_stats']

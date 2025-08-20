@@ -15,19 +15,19 @@ def create_mock_dataset():
     base_path = Path(temp_dir)
     
     # Create directory structure
-    collectors = ["s01", "s02"]
-    object_types = ["cube2", "cylinder"]
-    actions = ["01", "02", "03"]
+    operators = ["s01", "s02"]
+    objects = ["cube2", "cylinder"]
+    manipulation_types = ["01", "02", "03"]
     
     trajectories = []
     
-    for collector in collectors:
-        for obj_type in object_types:
-            for action in actions:
-                for seq in range(2):  # 2 sequences per action
+    for operator in operators:
+        for obj in objects:
+            for manipulation in manipulation_types:
+                for seq in range(2):  # 2 sequences per manipulation type
                     # Create trajectory directory
-                    traj_name = f"{obj_type}_{action}_{seq:03d}"
-                    traj_dir = base_path / collector / obj_type / traj_name
+                    traj_name = f"{obj}_{manipulation}_{seq:03d}"
+                    traj_dir = base_path / operator / obj / traj_name
                     traj_dir.mkdir(parents=True, exist_ok=True)
                     
                     # Create NPY file with mock data
@@ -74,14 +74,14 @@ def test_dataset_initialization(create_mock_dataset):
     # Test with filters
     dataset_filtered = MANOTrajectoryDataset(
         base_path=str(base_path),
-        collectors=["s01"],
-        object_types=["cube2"],
-        action_ids=["01"],
+        operators=["s01"],
+        objects=["cube2"],
+        manipulation_types=["01"],
     )
     assert len(dataset_filtered) < len(dataset)
-    assert all(info['collector'] == 's01' for info in dataset_filtered.trajectory_info)
-    assert all(info['object_type'] == 'cube2' for info in dataset_filtered.trajectory_info)
-    assert all(info['action_id'] == '01' for info in dataset_filtered.trajectory_info)
+    assert all(info['operator'] == 's01' for info in dataset_filtered.trajectory_info)
+    assert all(info['object'] == 'cube2' for info in dataset_filtered.trajectory_info)
+    assert all(info['manipulation_type'] == '01' for info in dataset_filtered.trajectory_info)
 
 
 def test_dataset_getitem(create_mock_dataset):
@@ -122,9 +122,9 @@ def test_dataset_getitem(create_mock_dataset):
     
     # Check metadata
     assert isinstance(sample['metadata'], dict)
-    assert 'collector' in sample['metadata']
-    assert 'object_type' in sample['metadata']
-    assert 'action_id' in sample['metadata']
+    assert 'operator' in sample['metadata']
+    assert 'object' in sample['metadata']
+    assert 'manipulation_type' in sample['metadata']
 
 
 def test_dataset_caching(create_mock_dataset):
@@ -158,20 +158,20 @@ def test_dataset_filtering(create_mock_dataset):
     
     dataset = MANOTrajectoryDataset(base_path=str(base_path))
     
-    # Test action distribution
-    action_dist = dataset.get_action_distribution()
-    assert isinstance(action_dist, dict)
-    assert all(isinstance(count, int) for count in action_dist.values())
+    # Test manipulation type distribution
+    manipulation_dist = dataset.get_manipulation_distribution()
+    assert isinstance(manipulation_dist, dict)
+    assert all(isinstance(count, int) for count in manipulation_dist.values())
     
-    # Test filtering by action
-    action_indices = dataset.filter_by_action("01")
-    assert isinstance(action_indices, list)
-    assert all(isinstance(idx, int) for idx in action_indices)
+    # Test filtering by manipulation type
+    manipulation_indices = dataset.filter_by_manipulation("01")
+    assert isinstance(manipulation_indices, list)
+    assert all(isinstance(idx, int) for idx in manipulation_indices)
     
-    # Verify filtered indices have correct action
-    for idx in action_indices[:3]:  # Check first 3
+    # Verify filtered indices have correct manipulation type
+    for idx in manipulation_indices[:3]:  # Check first 3
         info = dataset.get_trajectory_info(idx)
-        assert info['action_id'] == "01"
+        assert info['manipulation_type'] == "01"
 
 
 def test_sequence_padding_truncation(create_mock_dataset):

@@ -16,21 +16,21 @@ def create_benchmark_dataset(base_path: Path, num_trajectories: int = 100):
     """Create a benchmark dataset with specified number of trajectories."""
     print(f"Creating benchmark dataset with {num_trajectories} trajectories...")
     
-    collectors = ["s01", "s02"]
-    object_types = ["cube2", "cylinder"]
-    actions = ["01", "02", "03", "04", "05"]
+    operators = ["s01", "s02"]
+    objects = ["cube2", "cylinder"]
+    manipulation_types = ["01", "02", "03", "04", "05"]
     
     traj_count = 0
-    for collector in collectors:
-        for obj_type in object_types:
-            for action in actions:
-                for seq in range(10):  # Multiple sequences per action
+    for operator in operators:
+        for obj in objects:
+            for manipulation in manipulation_types:
+                for seq in range(10):  # Multiple sequences per manipulation type
                     if traj_count >= num_trajectories:
                         return
                     
                     # Create trajectory directory
-                    traj_name = f"{obj_type}_{action}_{seq:03d}"
-                    traj_dir = base_path / collector / obj_type / traj_name
+                    traj_name = f"{obj}_{manipulation}_{seq:03d}"
+                    traj_dir = base_path / operator / obj / traj_name
                     traj_dir.mkdir(parents=True, exist_ok=True)
                     
                     # Create NPY file with realistic size
@@ -62,10 +62,10 @@ def benchmark_dataset_creation(base_path: str, num_trajectories: int, is_real_da
     # For real data, specify collectors and object types to limit scope
     kwargs = {"cache_size": 50}
     if is_real_data:
-        # Limit to specific collectors/objects for faster testing
+        # Limit to specific operators/objects for faster testing
         kwargs.update({
-            "collectors": ["s02"],
-            "object_types": ["cube2", "cylinder1"],
+            "operators": ["s02"],
+            "objects": ["cube2", "cylinder1"],
         })
     
     start = time.time()
@@ -305,8 +305,8 @@ def main():
         }
         if is_real_data:
             kwargs.update({
-                "collectors": ["s02"],
-                "object_types": ["cube2", "cylinder1"],
+                "operators": ["s02"],
+                "objects": ["cube2", "cylinder1"],
             })
         dataset_fixed = MANOTrajectoryDataset(**kwargs)
         

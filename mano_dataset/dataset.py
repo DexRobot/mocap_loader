@@ -19,9 +19,9 @@ class MANOTrajectoryDataset(Dataset):
     def __init__(
         self,
         base_path: str,
-        collectors: Optional[List[str]] = None,
-        object_types: Optional[List[str]] = None,
-        action_ids: Optional[List[str]] = None,
+        operators: Optional[List[str]] = None,
+        objects: Optional[List[str]] = None,
+        manipulation_types: Optional[List[str]] = None,
         sequence_length: Optional[int] = None,
         include_suffix_files: bool = True,
         device: str = "cpu",
@@ -31,18 +31,18 @@ class MANOTrajectoryDataset(Dataset):
         
         Args:
             base_path: Base path to mocap data directory
-            collectors: List of collector IDs (e.g., ["s01", "s02"]). If None, auto-discover
-            object_types: List of object types (e.g., ["cube2", "cylinder"]). If None, auto-discover
-            action_ids: List of action IDs (e.g., ["01", "02", "03"]). If None, auto-discover
+            operators: List of operator IDs (e.g., ["s01", "s02"]). If None, auto-discover
+            objects: List of objects (e.g., ["cube2", "cylinder"]). If None, auto-discover
+            manipulation_types: List of manipulation types (e.g., ["01", "02", "03"]). If None, auto-discover
             sequence_length: Fixed sequence length. If specified, sequences will be truncated or padded
             include_suffix_files: Whether to include files with letter suffixes
             device: PyTorch device for tensors
             cache_size: Maximum number of trajectories to cache in memory
         """
         self.base_path = Path(base_path)
-        self.collectors = collectors
-        self.object_types = object_types
-        self.action_ids = action_ids
+        self.operators = operators
+        self.objects = objects
+        self.manipulation_types = manipulation_types
         self.sequence_length = sequence_length
         self.include_suffix_files = include_suffix_files
         self.device = device
@@ -67,45 +67,45 @@ class MANOTrajectoryDataset(Dataset):
         
     def _discover_trajectories(self):
         """Discover all valid trajectory files based on criteria."""
-        # Get all collectors
-        if self.collectors:
-            collector_dirs = [self.base_path / c for c in self.collectors]
+        # Get all operators
+        if self.operators:
+            operator_dirs = [self.base_path / op for op in self.operators]
         else:
-            collector_dirs = [d for d in self.base_path.iterdir() if d.is_dir()]
+            operator_dirs = [d for d in self.base_path.iterdir() if d.is_dir()]
         
-        for collector_dir in collector_dirs:
-            if not collector_dir.exists():
+        for operator_dir in operator_dirs:
+            if not operator_dir.exists():
                 continue
                 
-            collector_id = collector_dir.name
+            operator_id = operator_dir.name
             
-            # Get all object types for this collector
-            if self.object_types:
-                object_dirs = [collector_dir / obj for obj in self.object_types]
+            # Get all objects for this operator
+            if self.objects:
+                object_dirs = [operator_dir / obj for obj in self.objects]
             else:
-                object_dirs = [d for d in collector_dir.iterdir() if d.is_dir()]
+                object_dirs = [d for d in operator_dir.iterdir() if d.is_dir()]
             
             for object_dir in object_dirs:
                 if not object_dir.exists():
                     continue
                     
-                object_type = object_dir.name
+                object_name = object_dir.name
                 
                 # Find all trajectory directories
                 for traj_dir in object_dir.iterdir():
                     if not traj_dir.is_dir():
                         continue
                     
-                    # Parse trajectory name: {object}_{action}_{sequence}
-                    match = re.match(f"{object_type}_(\\d+)_(\\d+)", traj_dir.name)
+                    # Parse trajectory name: {object}_{manipulation}_{sequence}
+                    match = re.match(f"{object_name}_(\\d+)_(\\d+)", traj_dir.name)
                     if not match:
                         continue
                     
-                    action_id = match.group(1)
+                    manipulation_type = match.group(1)
                     sequence_id = match.group(2)
                     
-                    # Filter by action IDs if specified
-                    if self.action_ids and action_id not in self.action_ids:
+                    # Filter by manipulation types if specified
+                    if self.manipulation_types and manipulation_type not in self.manipulation_types:
                         continue
                     
                     # Find NPY files
@@ -127,9 +127,9 @@ class MANOTrajectoryDataset(Dataset):
                         
                         info = {
                             'path': str(npy_path),
-                            'collector': collector_id,
-                            'object_type': object_type,
-                            'action_id': action_id,
+                            'operator': operator_id,
+                            'object': object_name,
+                            'manipulation_type': manipulation_type,
                             'sequence_id': sequence_id,
                             'trajectory_name': traj_dir.name,
                         }
@@ -142,12 +142,12 @@ class MANOTrajectoryDataset(Dataset):
                 f"No valid trajectories found in {self.base_path} with specified criteria"
             )
         
-        # Show action distribution
-        action_counts = {}
+        # Show manipulation type distribution
+        manipulation_counts = {}
         for info in self.trajectory_info:
-            action_id = info['action_id']
-            action_counts[action_id] = action_counts.get(action_id, 0) + 1
-        print(f"  Action distribution: {action_counts}")
+            manipulation_type = info['manipulation_type']
+            manipulation_counts[manipulation_type] = manipulation_counts.get(manipulation_type, 0) + 1
+        print(f"  Manipulation type distribution: {manipulation_counts}")
     
     def _setup_cache(self):
         """Setup LRU cache for trajectory loading."""
@@ -319,9 +319,9 @@ class MANOTrajectoryDataset(Dataset):
         # Add metadata
         processed['trajectory_id'] = traj_info['trajectory_name']
         processed['metadata'] = {
-            'collector': traj_info['collector'],
-            'object_type': traj_info['object_type'],
-            'action_id': traj_info['action_id'],
+            'operator': traj_info['operator'],
+            'object': traj_info['object'],
+            'manipulation_type': traj_info['manipulation_type'],
             'sequence_id': traj_info['sequence_id'],
             'path': str(traj_path),
         }
@@ -339,29 +339,29 @@ class MANOTrajectoryDataset(Dataset):
         """
         return self.trajectory_info[idx].copy()
     
-    def get_action_distribution(self) -> Dict[str, int]:
-        """Get distribution of trajectories across action IDs.
+    def get_manipulation_distribution(self) -> Dict[str, int]:
+        """Get distribution of trajectories across manipulation types.
         
         Returns:
-            Dictionary mapping action IDs to counts
+            Dictionary mapping manipulation types to counts
         """
-        action_counts = {}
+        manipulation_counts = {}
         for info in self.trajectory_info:
-            action_id = info['action_id']
-            action_counts[action_id] = action_counts.get(action_id, 0) + 1
-        return action_counts
+            manipulation_type = info['manipulation_type']
+            manipulation_counts[manipulation_type] = manipulation_counts.get(manipulation_type, 0) + 1
+        return manipulation_counts
     
-    def filter_by_action(self, action_id: str) -> List[int]:
-        """Get indices of all trajectories with a specific action ID.
+    def filter_by_manipulation(self, manipulation_type: str) -> List[int]:
+        """Get indices of all trajectories with a specific manipulation type.
         
         Args:
-            action_id: Action ID to filter by
+            manipulation_type: Manipulation type to filter by
             
         Returns:
             List of trajectory indices
         """
         indices = []
         for idx, info in enumerate(self.trajectory_info):
-            if info['action_id'] == action_id:
+            if info['manipulation_type'] == manipulation_type:
                 indices.append(idx)
         return indices

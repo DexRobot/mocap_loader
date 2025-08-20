@@ -24,9 +24,9 @@ def test_single_trajectory():
     # Create dataset for s02/cube2
     dataset = MANOTrajectoryDataset(
         base_path=base_path,
-        collectors=["s02"],
-        object_types=["cube2"],
-        action_ids=["01"],
+        operators=["s02"],
+        objects=["cube2"],
+        manipulation_types=["01"],
         device="cpu",
     )
     
@@ -62,37 +62,37 @@ def test_single_trajectory():
     print("\n✓ Single trajectory test passed!")
 
 
-def test_multiple_collectors():
-    """Test loading data from multiple collectors."""
+def test_multiple_operators():
+    """Test loading data from multiple operators."""
     print("\n" + "=" * 60)
     print("Testing Multiple Collectors")
     print("=" * 60)
     
     base_path = "/mnt/nas/Dataset_project/raw_data/npy_mo_cap"
     
-    # Test with multiple collectors
-    collectors_to_test = ["s02", "s03"]
+    # Test with multiple operators
+    operators_to_test = ["s02", "s03"]
     
-    for collector in collectors_to_test:
+    for operator in operators_to_test:
         try:
             dataset = MANOTrajectoryDataset(
                 base_path=base_path,
-                collectors=[collector],
+                operators=[operator],
                 device="cpu",
             )
-            print(f"\nCollector {collector}: Found {len(dataset)} trajectories")
+            print(f"\nOperator {operator}: Found {len(dataset)} trajectories")
             
             if len(dataset) > 0:
                 # Test loading one trajectory
                 traj = dataset[0]
                 info = dataset.trajectory_info[0]
                 print(f"  Sample trajectory: {info['trajectory_name']}")
-                print(f"  Object type: {info['object_type']}")
-                print(f"  Action ID: {info['action_id']}")
+                print(f"  Object: {info['object']}")
+                print(f"  Manipulation type: {info['manipulation_type']}")
         except Exception as e:
-            print(f"  Warning: Could not load collector {collector}: {e}")
+            print(f"  Warning: Could not load operator {operator}: {e}")
     
-    print("\n✓ Multiple collectors test completed!")
+    print("\n✓ Multiple operators test completed!")
 
 
 def test_dataloader():
@@ -195,9 +195,9 @@ def test_sequence_length_handling():
     # Test with no fixed length (variable)
     dataset_var = MANOTrajectoryDataset(
         base_path=base_path,
-        collectors=["s02"],
-        object_types=["cube2"],
-        action_ids=["01"],
+        operators=["s02"],
+        objects=["cube2"],
+        manipulation_types=["01"],
         sequence_length=None,  # Variable length
         device="cpu",
     )
@@ -211,9 +211,9 @@ def test_sequence_length_handling():
     fixed_length = 150
     dataset_fixed = MANOTrajectoryDataset(
         base_path=base_path,
-        collectors=["s02"],
-        object_types=["cube2"],
-        action_ids=["01"],
+        operators=["s02"],
+        objects=["cube2"],
+        manipulation_types=["01"],
         sequence_length=fixed_length,
         device="cpu",
     )

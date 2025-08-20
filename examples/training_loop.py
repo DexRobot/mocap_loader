@@ -27,22 +27,22 @@ def create_mock_dataset(base_path: Path, num_trajectories: int = 20):
     print(f"Creating mock dataset at {base_path}...")
     
     # Create directory structure
-    collectors = ["s01", "s02"]
-    object_types = ["cube2", "cylinder"]
-    actions = ["01", "02", "03"]
+    operators = ["s01", "s02"]
+    objects = ["cube2", "cylinder"]
+    manipulation_types = ["01", "02", "03"]
     
     trajectories_created = 0
     
-    for collector in collectors:
-        for obj_type in object_types:
-            for action in actions:
+    for operator in operators:
+        for obj in objects:
+            for manipulation in manipulation_types:
                 if trajectories_created >= num_trajectories:
                     return
                     
                 # Create trajectory directory
                 seq = trajectories_created % 3  # Vary sequence numbers
-                traj_name = f"{obj_type}_{action}_{seq:03d}"
-                traj_dir = base_path / collector / obj_type / traj_name
+                traj_name = f"{obj}_{manipulation}_{seq:03d}"
+                traj_dir = base_path / operator / obj / traj_name
                 traj_dir.mkdir(parents=True, exist_ok=True)
                 
                 # Create NPY file with mock data
@@ -280,7 +280,7 @@ def main():
     try:
         dataset = MANOTrajectoryDataset(
             base_path=str(base_path),
-            collectors=["s01", "s02"],
+            operators=["s01", "s02"],
             sequence_length=args.sequence_length,
             device="cpu",  # Load on CPU, move to GPU in training
         )
@@ -294,9 +294,9 @@ def main():
     print("\nDataset Statistics:")
     stats = get_dataset_statistics(dataset)
     print(f"  Total trajectories: {stats['num_trajectories']}")
-    print(f"  Collectors: {stats['collectors']}")
-    print(f"  Object types: {stats['object_types']}")
-    print(f"  Action IDs: {stats['action_ids']}")
+    print(f"  Operators: {stats['operators']}")
+    print(f"  Objects: {stats['objects']}")
+    print(f"  Manipulation types: {stats['manipulation_types']}")
     print(f"  Sequence length: {stats['sequence_stats']}")
     
     # Split dataset
