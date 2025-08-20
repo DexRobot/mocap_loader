@@ -1,0 +1,367 @@
+import functools
+import re
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple, Any
+
+import numpy as np
+import torch
+from torch.utils.data import Dataset
+
+
+class MANOTrajectoryDataset(Dataset):
+    """PyTorch Dataset for MANO manipulation trajectories.
+    
+    This dataset loads MANO hand motion capture trajectories from NPY files,
+    providing a standard PyTorch interface for parallel data loading and
+    seamless integration with training pipelines.
+    """
+    
+    def __init__(
+        self,
+        base_path: str,
+        collectors: Optional[List[str]] = None,
+        object_types: Optional[List[str]] = None,
+        action_ids: Optional[List[str]] = None,
+        sequence_length: Optional[int] = None,
+        include_suffix_files: bool = True,
+        device: str = "cpu",
+        cache_size: int = 100,
+    ):
+        """Initialize MANO trajectory dataset.
+        
+        Args:
+            base_path: Base path to mocap data directory
+            collectors: List of collector IDs (e.g., ["s01", "s02"]). If None, auto-discover
+            object_types: List of object types (e.g., ["cube2", "cylinder"]). If None, auto-discover
+            action_ids: List of action IDs (e.g., ["01", "02", "03"]). If None, auto-discover
+            sequence_length: Fixed sequence length. If specified, sequences will be truncated or padded
+            include_suffix_files: Whether to include files with letter suffixes
+            device: PyTorch device for tensors
+            cache_size: Maximum number of trajectories to cache in memory
+        """
+        self.base_path = Path(base_path)
+        self.collectors = collectors
+        self.object_types = object_types
+        self.action_ids = action_ids
+        self.sequence_length = sequence_length
+        self.include_suffix_files = include_suffix_files
+        self.device = device
+        self.cache_size = cache_size
+        
+        if not self.base_path.exists():
+            raise FileNotFoundError(f"Base path not found: {self.base_path}")
+        
+        # Discover available trajectories
+        self.trajectory_paths = []
+        self.trajectory_info = []
+        self._discover_trajectories()
+        
+        # Configure caching
+        self._setup_cache()
+        
+        print(f"MANOTrajectoryDataset initialized:")
+        print(f"  Base path: {self.base_path}")
+        print(f"  Found {len(self.trajectory_paths)} trajectories")
+        print(f"  Device: {self.device}")
+        print(f"  Cache size: {self.cache_size}")
+        
+    def _discover_trajectories(self):
+        """Discover all valid trajectory files based on criteria."""
+        # Get all collectors
+        if self.collectors:
+            collector_dirs = [self.base_path / c for c in self.collectors]
+        else:
+            collector_dirs = [d for d in self.base_path.iterdir() if d.is_dir()]
+        
+        for collector_dir in collector_dirs:
+            if not collector_dir.exists():
+                continue
+                
+            collector_id = collector_dir.name
+            
+            # Get all object types for this collector
+            if self.object_types:
+                object_dirs = [collector_dir / obj for obj in self.object_types]
+            else:
+                object_dirs = [d for d in collector_dir.iterdir() if d.is_dir()]
+            
+            for object_dir in object_dirs:
+                if not object_dir.exists():
+                    continue
+                    
+                object_type = object_dir.name
+                
+                # Find all trajectory directories
+                for traj_dir in object_dir.iterdir():
+                    if not traj_dir.is_dir():
+                        continue
+                    
+                    # Parse trajectory name: {object}_{action}_{sequence}
+                    match = re.match(f"{object_type}_(\\d+)_(\\d+)", traj_dir.name)
+                    if not match:
+                        continue
+                    
+                    action_id = match.group(1)
+                    sequence_id = match.group(2)
+                    
+                    # Filter by action IDs if specified
+                    if self.action_ids and action_id not in self.action_ids:
+                        continue
+                    
+                    # Find NPY files
+                    npy_files = list(traj_dir.glob("*_mano.npy"))
+                    
+                    # Filter based on suffix settings
+                    if not self.include_suffix_files:
+                        filtered_files = []
+                        for npy_file in npy_files:
+                            name_without_ext = npy_file.stem.replace("_mano", "")
+                            has_letter_suffix = bool(re.search(r'_[a-zA-Z]+$', name_without_ext))
+                            if not has_letter_suffix:
+                                filtered_files.append(npy_file)
+                        npy_files = filtered_files
+                    
+                    if npy_files:
+                        # Use first matching file
+                        npy_path = npy_files[0]
+                        
+                        info = {
+                            'path': str(npy_path),
+                            'collector': collector_id,
+                            'object_type': object_type,
+                            'action_id': action_id,
+                            'sequence_id': sequence_id,
+                            'trajectory_name': traj_dir.name,
+                        }
+                        
+                        self.trajectory_paths.append(npy_path)
+                        self.trajectory_info.append(info)
+        
+        if not self.trajectory_paths:
+            raise FileNotFoundError(
+                f"No valid trajectories found in {self.base_path} with specified criteria"
+            )
+        
+        # Show action distribution
+        action_counts = {}
+        for info in self.trajectory_info:
+            action_id = info['action_id']
+            action_counts[action_id] = action_counts.get(action_id, 0) + 1
+        print(f"  Action distribution: {action_counts}")
+    
+    def _setup_cache(self):
+        """Setup LRU cache for trajectory loading."""
+        # Create cached version of load function
+        self._load_trajectory_cached = functools.lru_cache(maxsize=self.cache_size)(
+            self._load_trajectory_uncached
+        )
+    
+    def _load_trajectory_uncached(self, path: str) -> Dict[str, Any]:
+        """Load a single trajectory from NPY file (uncached version).
+        
+        Args:
+            path: Path to NPY file
+            
+        Returns:
+            Dictionary with loaded data
+        """
+        # Load NPY file
+        data = np.load(path, allow_pickle=True).item()
+        
+        # Validate required keys
+        required_keys = ["verts", "joints", "obj_pose", "raw_hand_data", "timestamp"]
+        for key in required_keys:
+            if key not in data:
+                raise KeyError(f"'{key}' key not found in {path}")
+        
+        # Validate raw_hand_data structure
+        raw_hand_keys = ["pose", "global_translation", "global_rotation"]
+        if "shape" in data["raw_hand_data"]:
+            raw_hand_keys.append("shape")
+        
+        for key in raw_hand_keys:
+            if key not in data["raw_hand_data"]:
+                raise KeyError(f"'{key}' key not found in raw_hand_data of {path}")
+        
+        # Check for optional keys
+        has_useful_frame_info = (
+            "useful_data_start_frame" in data and "terminal_frame" in data
+        )
+        
+        return {
+            'raw_data': data,
+            'num_frames': data["verts"].shape[0],
+            'has_useful_frame_info': has_useful_frame_info,
+        }
+    
+    def _process_trajectory(self, data: Dict[str, Any]) -> Dict[str, torch.Tensor]:
+        """Process raw trajectory data into tensors.
+        
+        Args:
+            data: Raw data dictionary from NPY file
+            
+        Returns:
+            Dictionary with processed tensors
+        """
+        raw_data = data['raw_data']
+        num_frames = data['num_frames']
+        
+        # Extract MANO parameters
+        hand_pose = raw_data['raw_hand_data']['pose']  # [T, 45] or [T, 48]
+        hand_trans = raw_data['raw_hand_data']['global_translation']  # [T, 3]
+        hand_rot = raw_data['raw_hand_data']['global_rotation']  # [T, 3]
+        
+        # Handle shape parameters (might be static or per-frame)
+        if 'shape' in raw_data['raw_hand_data']:
+            hand_shape = raw_data['raw_hand_data']['shape']
+            if hand_shape.ndim == 1:
+                # Static shape, expand to all frames
+                hand_shape = np.tile(hand_shape[np.newaxis, :], (num_frames, 1))
+        else:
+            # Default shape parameters if not provided
+            hand_shape = np.zeros((num_frames, 10))
+        
+        # Extract object pose
+        object_pose = raw_data['obj_pose']  # [T, 6] or [T, 7]
+        
+        # Handle sequence length if specified
+        if self.sequence_length is not None:
+            if num_frames > self.sequence_length:
+                # Truncate
+                hand_pose = hand_pose[:self.sequence_length]
+                hand_shape = hand_shape[:self.sequence_length]
+                hand_trans = hand_trans[:self.sequence_length]
+                hand_rot = hand_rot[:self.sequence_length]
+                object_pose = object_pose[:self.sequence_length]
+            elif num_frames < self.sequence_length:
+                # Pad with zeros
+                pad_length = self.sequence_length - num_frames
+                hand_pose = np.pad(hand_pose, ((0, pad_length), (0, 0)), mode='constant')
+                hand_shape = np.pad(hand_shape, ((0, pad_length), (0, 0)), mode='constant')
+                hand_trans = np.pad(hand_trans, ((0, pad_length), (0, 0)), mode='constant')
+                hand_rot = np.pad(hand_rot, ((0, pad_length), (0, 0)), mode='constant')
+                object_pose = np.pad(object_pose, ((0, pad_length), (0, 0)), mode='constant')
+        
+        # Convert to tensors
+        result = {
+            'hand_pose': torch.from_numpy(hand_pose).float(),
+            'hand_shape': torch.from_numpy(hand_shape).float(),
+            'hand_trans': torch.from_numpy(hand_trans).float(),
+            'hand_rot': torch.from_numpy(hand_rot).float(),
+            'object_pose': torch.from_numpy(object_pose).float(),
+            'sequence_length': min(num_frames, self.sequence_length) if self.sequence_length else num_frames,
+        }
+        
+        # Add optional data if available
+        if 'verts' in raw_data:
+            verts = raw_data['verts']
+            if self.sequence_length is not None:
+                if num_frames > self.sequence_length:
+                    verts = verts[:self.sequence_length]
+                elif num_frames < self.sequence_length:
+                    pad_length = self.sequence_length - num_frames
+                    verts = np.pad(verts, ((0, pad_length), (0, 0), (0, 0)), mode='constant')
+            result['hand_verts'] = torch.from_numpy(verts).float()
+        
+        if 'joints' in raw_data:
+            joints = raw_data['joints']
+            if self.sequence_length is not None:
+                if num_frames > self.sequence_length:
+                    joints = joints[:self.sequence_length]
+                elif num_frames < self.sequence_length:
+                    pad_length = self.sequence_length - num_frames
+                    joints = np.pad(joints, ((0, pad_length), (0, 0), (0, 0)), mode='constant')
+            result['hand_joints'] = torch.from_numpy(joints).float()
+        
+        # Add useful frame range if available
+        if data['has_useful_frame_info']:
+            result['useful_start_frame'] = raw_data['useful_data_start_frame']
+            result['useful_end_frame'] = raw_data['terminal_frame']
+        
+        # Move to device if not CPU
+        if self.device != "cpu":
+            result = {k: v.to(self.device) if isinstance(v, torch.Tensor) else v 
+                     for k, v in result.items()}
+        
+        return result
+    
+    def __len__(self) -> int:
+        """Return number of trajectories."""
+        return len(self.trajectory_paths)
+    
+    def __getitem__(self, idx: int) -> Dict[str, Any]:
+        """Get a trajectory by index.
+        
+        Args:
+            idx: Index of trajectory
+            
+        Returns:
+            Dictionary containing:
+                - hand_pose: [T, 45/48] MANO pose parameters
+                - hand_shape: [T, 10] MANO shape parameters
+                - hand_trans: [T, 3] Global translation
+                - hand_rot: [T, 3] Global rotation (axis-angle)
+                - object_pose: [T, 6/7] Object pose (position + rotation)
+                - sequence_length: Actual sequence length (before padding)
+                - trajectory_id: Unique trajectory identifier
+                - metadata: Additional trajectory information
+        """
+        # Get trajectory path and info
+        traj_path = self.trajectory_paths[idx]
+        traj_info = self.trajectory_info[idx]
+        
+        # Load trajectory (cached)
+        data = self._load_trajectory_cached(str(traj_path))
+        
+        # Process into tensors
+        processed = self._process_trajectory(data)
+        
+        # Add metadata
+        processed['trajectory_id'] = traj_info['trajectory_name']
+        processed['metadata'] = {
+            'collector': traj_info['collector'],
+            'object_type': traj_info['object_type'],
+            'action_id': traj_info['action_id'],
+            'sequence_id': traj_info['sequence_id'],
+            'path': str(traj_path),
+        }
+        
+        return processed
+    
+    def get_trajectory_info(self, idx: int) -> Dict[str, str]:
+        """Get metadata for a specific trajectory.
+        
+        Args:
+            idx: Index of trajectory
+            
+        Returns:
+            Dictionary with trajectory metadata
+        """
+        return self.trajectory_info[idx].copy()
+    
+    def get_action_distribution(self) -> Dict[str, int]:
+        """Get distribution of trajectories across action IDs.
+        
+        Returns:
+            Dictionary mapping action IDs to counts
+        """
+        action_counts = {}
+        for info in self.trajectory_info:
+            action_id = info['action_id']
+            action_counts[action_id] = action_counts.get(action_id, 0) + 1
+        return action_counts
+    
+    def filter_by_action(self, action_id: str) -> List[int]:
+        """Get indices of all trajectories with a specific action ID.
+        
+        Args:
+            action_id: Action ID to filter by
+            
+        Returns:
+            List of trajectory indices
+        """
+        indices = []
+        for idx, info in enumerate(self.trajectory_info):
+            if info['action_id'] == action_id:
+                indices.append(idx)
+        return indices

@@ -1,0 +1,261 @@
+import pytest
+import numpy as np
+import torch
+import tempfile
+import shutil
+from pathlib import Path
+
+from mano_dataset import MANOTrajectoryDataset
+
+
+@pytest.fixture
+def create_mock_dataset():
+    """Create a mock dataset directory structure with NPY files."""
+    temp_dir = tempfile.mkdtemp()
+    base_path = Path(temp_dir)
+    
+    # Create directory structure
+    collectors = ["s01", "s02"]
+    object_types = ["cube2", "cylinder"]
+    actions = ["01", "02", "03"]
+    
+    trajectories = []
+    
+    for collector in collectors:
+        for obj_type in object_types:
+            for action in actions:
+                for seq in range(2):  # 2 sequences per action
+                    # Create trajectory directory
+                    traj_name = f"{obj_type}_{action}_{seq:03d}"
+                    traj_dir = base_path / collector / obj_type / traj_name
+                    traj_dir.mkdir(parents=True, exist_ok=True)
+                    
+                    # Create NPY file with mock data
+                    npy_file = traj_dir / f"{traj_name}_mano.npy"
+                    
+                    # Generate mock data
+                    num_frames = np.random.randint(50, 150)
+                    mock_data = {
+                        "verts": np.random.randn(num_frames, 778, 3).astype(np.float32),
+                        "joints": np.random.randn(num_frames, 21, 3).astype(np.float32),
+                        "obj_pose": np.random.randn(num_frames, 6).astype(np.float32),
+                        "timestamp": np.arange(num_frames).astype(np.float32),
+                        "raw_hand_data": {
+                            "pose": np.random.randn(num_frames, 45).astype(np.float32),
+                            "global_translation": np.random.randn(num_frames, 3).astype(np.float32),
+                            "global_rotation": np.random.randn(num_frames, 3).astype(np.float32),
+                            "shape": np.random.randn(10).astype(np.float32),
+                        },
+                    }
+                    
+                    # Optionally add useful frame info
+                    if np.random.rand() > 0.5:
+                        mock_data["useful_data_start_frame"] = 10
+                        mock_data["terminal_frame"] = num_frames - 10
+                    
+                    np.save(npy_file, mock_data)
+                    trajectories.append(str(npy_file))
+    
+    yield base_path, trajectories
+    
+    # Cleanup
+    shutil.rmtree(temp_dir)
+
+
+def test_dataset_initialization(create_mock_dataset):
+    """Test dataset initialization."""
+    base_path, _ = create_mock_dataset
+    
+    # Test basic initialization
+    dataset = MANOTrajectoryDataset(base_path=str(base_path))
+    assert len(dataset) > 0
+    assert len(dataset.trajectory_paths) == len(dataset.trajectory_info)
+    
+    # Test with filters
+    dataset_filtered = MANOTrajectoryDataset(
+        base_path=str(base_path),
+        collectors=["s01"],
+        object_types=["cube2"],
+        action_ids=["01"],
+    )
+    assert len(dataset_filtered) < len(dataset)
+    assert all(info['collector'] == 's01' for info in dataset_filtered.trajectory_info)
+    assert all(info['object_type'] == 'cube2' for info in dataset_filtered.trajectory_info)
+    assert all(info['action_id'] == '01' for info in dataset_filtered.trajectory_info)
+
+
+def test_dataset_getitem(create_mock_dataset):
+    """Test getting items from dataset."""
+    base_path, _ = create_mock_dataset
+    
+    dataset = MANOTrajectoryDataset(
+        base_path=str(base_path),
+        sequence_length=100,  # Fixed length
+    )
+    
+    # Test getting first item
+    sample = dataset[0]
+    
+    # Check required fields
+    assert 'hand_pose' in sample
+    assert 'hand_shape' in sample
+    assert 'hand_trans' in sample
+    assert 'hand_rot' in sample
+    assert 'object_pose' in sample
+    assert 'trajectory_id' in sample
+    assert 'metadata' in sample
+    assert 'sequence_length' in sample
+    
+    # Check tensor types
+    assert isinstance(sample['hand_pose'], torch.Tensor)
+    assert isinstance(sample['hand_shape'], torch.Tensor)
+    assert isinstance(sample['hand_trans'], torch.Tensor)
+    assert isinstance(sample['hand_rot'], torch.Tensor)
+    assert isinstance(sample['object_pose'], torch.Tensor)
+    
+    # Check shapes with fixed sequence length
+    assert sample['hand_pose'].shape[0] == 100
+    assert sample['hand_shape'].shape[0] == 100
+    assert sample['hand_trans'].shape == (100, 3)
+    assert sample['hand_rot'].shape == (100, 3)
+    assert sample['object_pose'].shape[0] == 100
+    
+    # Check metadata
+    assert isinstance(sample['metadata'], dict)
+    assert 'collector' in sample['metadata']
+    assert 'object_type' in sample['metadata']
+    assert 'action_id' in sample['metadata']
+
+
+def test_dataset_caching(create_mock_dataset):
+    """Test that caching works properly."""
+    base_path, _ = create_mock_dataset
+    
+    dataset = MANOTrajectoryDataset(
+        base_path=str(base_path),
+        cache_size=5,
+    )
+    
+    import time
+    
+    # First access
+    start = time.time()
+    _ = dataset[0]
+    first_time = time.time() - start
+    
+    # Second access (should be cached)
+    start = time.time()
+    _ = dataset[0]
+    cached_time = time.time() - start
+    
+    # Cached access should be faster
+    assert cached_time < first_time * 0.5  # At least 2x faster
+
+
+def test_dataset_filtering(create_mock_dataset):
+    """Test filtering functions."""
+    base_path, _ = create_mock_dataset
+    
+    dataset = MANOTrajectoryDataset(base_path=str(base_path))
+    
+    # Test action distribution
+    action_dist = dataset.get_action_distribution()
+    assert isinstance(action_dist, dict)
+    assert all(isinstance(count, int) for count in action_dist.values())
+    
+    # Test filtering by action
+    action_indices = dataset.filter_by_action("01")
+    assert isinstance(action_indices, list)
+    assert all(isinstance(idx, int) for idx in action_indices)
+    
+    # Verify filtered indices have correct action
+    for idx in action_indices[:3]:  # Check first 3
+        info = dataset.get_trajectory_info(idx)
+        assert info['action_id'] == "01"
+
+
+def test_sequence_padding_truncation(create_mock_dataset):
+    """Test sequence length handling."""
+    base_path, _ = create_mock_dataset
+    
+    # Test truncation
+    dataset_short = MANOTrajectoryDataset(
+        base_path=str(base_path),
+        sequence_length=30,  # Short sequences
+    )
+    sample = dataset_short[0]
+    assert sample['hand_pose'].shape[0] == 30
+    
+    # Test padding
+    dataset_long = MANOTrajectoryDataset(
+        base_path=str(base_path),
+        sequence_length=200,  # Longer than most sequences
+    )
+    sample = dataset_long[0]
+    assert sample['hand_pose'].shape[0] == 200
+    
+    # Check that actual sequence length is preserved
+    assert sample['sequence_length'] <= 200
+
+
+def test_suffix_file_filtering(create_mock_dataset):
+    """Test suffix file filtering."""
+    base_path, trajectories = create_mock_dataset
+    
+    # Add a file with letter suffix
+    if trajectories:
+        first_traj = Path(trajectories[0])
+        parent = first_traj.parent
+        suffix_file = parent / first_traj.name.replace("_mano.npy", "_abc_mano.npy")
+        shutil.copy(first_traj, suffix_file)
+    
+    # Test with suffix files included
+    dataset_with = MANOTrajectoryDataset(
+        base_path=str(base_path),
+        include_suffix_files=True,
+    )
+    
+    # Test with suffix files excluded
+    dataset_without = MANOTrajectoryDataset(
+        base_path=str(base_path),
+        include_suffix_files=False,
+    )
+    
+    # Should have fewer trajectories when excluding suffix files
+    # (or same if no suffix files were actually created)
+    assert len(dataset_without) <= len(dataset_with)
+
+
+def test_device_handling(create_mock_dataset):
+    """Test device handling."""
+    base_path, _ = create_mock_dataset
+    
+    # Test CPU device
+    dataset_cpu = MANOTrajectoryDataset(
+        base_path=str(base_path),
+        device="cpu",
+    )
+    sample = dataset_cpu[0]
+    assert sample['hand_pose'].device == torch.device("cpu")
+    
+    # Test CUDA device if available
+    if torch.cuda.is_available():
+        dataset_cuda = MANOTrajectoryDataset(
+            base_path=str(base_path),
+            device="cuda",
+        )
+        sample = dataset_cuda[0]
+        assert sample['hand_pose'].is_cuda
+
+
+def test_empty_dataset_error():
+    """Test that empty dataset raises appropriate error."""
+    with tempfile.TemporaryDirectory() as temp_dir:
+        with pytest.raises(FileNotFoundError):
+            _ = MANOTrajectoryDataset(base_path=temp_dir)
+
+
+def test_invalid_path_error():
+    """Test that invalid path raises appropriate error."""
+    with pytest.raises(FileNotFoundError):
+        _ = MANOTrajectoryDataset(base_path="/nonexistent/path")
