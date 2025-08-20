@@ -280,9 +280,12 @@ def main():
     try:
         dataset = MANOTrajectoryDataset(
             base_path=str(base_path),
-            operators=["s01", "s02"],
+            operators=["s02", "s03"],  # Use real operators that exist
+            objects=["cube2"],  # Specify object to reduce dataset size
+            manipulation_types=["01", "02", "03"],  # Specify manipulation types
             sequence_length=args.sequence_length,
             device="cpu",  # Load on CPU, move to GPU in training
+            verbose=True,  # Show progress
         )
     except Exception as e:
         print(f"Error loading dataset: {e}")

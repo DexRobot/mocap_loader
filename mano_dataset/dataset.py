@@ -26,6 +26,7 @@ class MANOTrajectoryDataset(Dataset):
         include_suffix_files: bool = True,
         device: str = "cpu",
         cache_size: int = 100,
+        verbose: bool = True,
     ):
         """Initialize MANO trajectory dataset.
         
@@ -38,6 +39,7 @@ class MANOTrajectoryDataset(Dataset):
             include_suffix_files: Whether to include files with letter suffixes
             device: PyTorch device for tensors
             cache_size: Maximum number of trajectories to cache in memory
+            verbose: Whether to print detailed information during initialization
         """
         self.base_path = Path(base_path)
         self.operators = operators
@@ -47,6 +49,7 @@ class MANOTrajectoryDataset(Dataset):
         self.include_suffix_files = include_suffix_files
         self.device = device
         self.cache_size = cache_size
+        self.verbose = verbose
         
         if not self.base_path.exists():
             raise FileNotFoundError(f"Base path not found: {self.base_path}")
@@ -67,27 +70,34 @@ class MANOTrajectoryDataset(Dataset):
         
     def _discover_trajectories(self):
         """Discover all valid trajectory files based on criteria."""
-        # Get all operators
+        # Get all operators - filter out non-existent ones early
         if self.operators:
-            operator_dirs = [self.base_path / op for op in self.operators]
+            operator_dirs = []
+            for op in self.operators:
+                op_dir = self.base_path / op
+                if op_dir.exists():
+                    operator_dirs.append(op_dir)
+                elif self.verbose:
+                    print(f"  Warning: Operator directory not found: {op}")
         else:
             operator_dirs = [d for d in self.base_path.iterdir() if d.is_dir()]
         
         for operator_dir in operator_dirs:
-            if not operator_dir.exists():
-                continue
-                
             operator_id = operator_dir.name
             
-            # Get all objects for this operator
+            # Get all objects for this operator - filter out non-existent ones early
             if self.objects:
-                object_dirs = [operator_dir / obj for obj in self.objects]
+                object_dirs = []
+                for obj in self.objects:
+                    obj_dir = operator_dir / obj
+                    if obj_dir.exists():
+                        object_dirs.append(obj_dir)
+                    elif self.verbose:
+                        print(f"  Warning: Object directory not found: {obj} for operator {operator_id}")
             else:
                 object_dirs = [d for d in operator_dir.iterdir() if d.is_dir()]
             
             for object_dir in object_dirs:
-                if not object_dir.exists():
-                    continue
                     
                 object_name = object_dir.name
                 
@@ -142,12 +152,13 @@ class MANOTrajectoryDataset(Dataset):
                 f"No valid trajectories found in {self.base_path} with specified criteria"
             )
         
-        # Show manipulation type distribution
-        manipulation_counts = {}
-        for info in self.trajectory_info:
-            manipulation_type = info['manipulation_type']
-            manipulation_counts[manipulation_type] = manipulation_counts.get(manipulation_type, 0) + 1
-        print(f"  Manipulation type distribution: {manipulation_counts}")
+        # Show manipulation type distribution only in verbose mode
+        if self.verbose and len(self.trajectory_info) < 1000:  # Only show for small datasets
+            manipulation_counts = {}
+            for info in self.trajectory_info:
+                manipulation_type = info['manipulation_type']
+                manipulation_counts[manipulation_type] = manipulation_counts.get(manipulation_type, 0) + 1
+            print(f"  Manipulation type distribution: {manipulation_counts}")
     
     def _setup_cache(self):
         """Setup LRU cache for trajectory loading."""
