@@ -59,7 +59,7 @@ def create_mock_dataset(base_path: Path, num_trajectories: int = 20):
                     "obj_pose": np.random.randn(num_frames, 6).astype(np.float32) * 0.1,
                     "timestamp": np.arange(num_frames).astype(np.float32),
                     "raw_hand_data": {
-                        "pose": np.random.randn(num_frames, 48).astype(np.float32) * 0.1,
+                        "pose": np.random.randn(num_frames, 45).astype(np.float32) * 0.1,
                         "global_translation": np.random.randn(num_frames, 3).astype(np.float32) * 0.01,
                         "global_rotation": np.random.randn(num_frames, 3).astype(np.float32) * 0.1,
                         "shape": np.random.randn(10).astype(np.float32) * 0.1,
@@ -79,12 +79,16 @@ def create_mock_dataset(base_path: Path, num_trajectories: int = 20):
 class SimpleMANOPredictor(nn.Module):
     """Simple model to predict next frame MANO parameters."""
     
-    def __init__(self, pose_dim=48, hidden_dim=256):
+    def __init__(self, pose_dim=45, hidden_dim=256):
         super().__init__()
         
+        # Store pose dimension
+        self.pose_dim = pose_dim
+        
         # Encoder for current frame
+        input_dim = pose_dim + 10 + 3 + 3  # pose + shape + trans + rot
         self.encoder = nn.Sequential(
-            nn.Linear(pose_dim + 10 + 3 + 3, hidden_dim),  # pose + shape + trans + rot
+            nn.Linear(input_dim, hidden_dim),
             nn.ReLU(),
             nn.Linear(hidden_dim, hidden_dim),
             nn.ReLU(),
@@ -124,10 +128,9 @@ class SimpleMANOPredictor(nn.Module):
         predictions = self.predictor(features)
         
         # Split predictions
-        pose_dim = hand_pose.shape[-1]
-        pred_pose = predictions[:, :pose_dim]
-        pred_trans = predictions[:, pose_dim:pose_dim+3]
-        pred_rot = predictions[:, pose_dim+3:]
+        pred_pose = predictions[:, :self.pose_dim]
+        pred_trans = predictions[:, self.pose_dim:self.pose_dim+3]
+        pred_rot = predictions[:, self.pose_dim+3:]
         
         return pred_pose, pred_trans, pred_rot
 
@@ -337,9 +340,16 @@ def main():
     print(f"Val size: {len(splits['val'])}")
     print(f"Test size: {len(splits['test'])}")
     
+    # Detect pose dimension from first batch
+    print("\nDetecting pose dimension...")
+    for batch in train_loader:
+        pose_dim = batch['hand_pose'].shape[-1]
+        print(f"Detected pose dimension: {pose_dim}")
+        break
+    
     # Create model
     print("\nInitializing model...")
-    model = SimpleMANOPredictor(pose_dim=48).to(device)
+    model = SimpleMANOPredictor(pose_dim=pose_dim).to(device)
     optimizer = optim.Adam(model.parameters(), lr=args.learning_rate)
     criterion = nn.MSELoss()
     
