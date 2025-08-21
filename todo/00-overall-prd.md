@@ -1,5 +1,7 @@
 # Product Requirements Document: MANO Mocap Dataset PyTorch Loader
 
+**Status**: Initial implementation complete. See numbered todo items for planned improvements.
+
 ## Executive Summary
 
 This repository provides a minimal, production-ready PyTorch Dataset implementation for loading MANO hand motion capture trajectories. It replaces the existing monolithic custom loader with a standard PyTorch DataLoader interface, enabling parallel loading, memory efficiency, and seamless integration with training pipelines.
