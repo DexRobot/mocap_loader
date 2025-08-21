@@ -253,6 +253,8 @@ def main():
                         help='Number of data loading workers')
     parser.add_argument('--sequence-length', type=int, default=100,
                         help='Fixed sequence length for batching')
+    parser.add_argument('--compute-length-stats', action='store_true',
+                        help='Compute detailed sequence length statistics (slower initialization)')
     args = parser.parse_args()
     
     # Configuration
@@ -295,12 +297,15 @@ def main():
     
     # Print dataset statistics
     print("\nDataset Statistics:")
-    stats = get_dataset_statistics(dataset)
+    stats = get_dataset_statistics(dataset, compute_length_stats=args.compute_length_stats)
     print(f"  Total trajectories: {stats['num_trajectories']}")
     print(f"  Operators: {stats['operators']}")
     print(f"  Objects: {stats['objects']}")
     print(f"  Manipulation types: {stats['manipulation_types']}")
-    print(f"  Sequence length: {stats['sequence_stats']}")
+    if 'sequence_stats' in stats:
+        print(f"  Sequence length: {stats['sequence_stats']}")
+    else:
+        print(f"  Sequence length: Fixed at {args.sequence_length} (use --compute-length-stats for detailed stats)")
     
     # Split dataset
     print("\nSplitting dataset...")

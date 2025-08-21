@@ -183,11 +183,16 @@ def collate_variable_length(batch: List[Dict[str, Any]]) -> Dict[str, Any]:
     return collated
 
 
-def get_dataset_statistics(dataset: MANOTrajectoryDataset) -> Dict[str, Any]:
+def get_dataset_statistics(
+    dataset: MANOTrajectoryDataset,
+    compute_length_stats: bool = False
+) -> Dict[str, Any]:
     """Compute statistics about the dataset.
     
     Args:
         dataset: MANOTrajectoryDataset instance
+        compute_length_stats: Whether to compute sequence length statistics.
+            This requires loading all trajectories and can be slow for large datasets.
         
     Returns:
         Dictionary with dataset statistics
@@ -197,38 +202,49 @@ def get_dataset_statistics(dataset: MANOTrajectoryDataset) -> Dict[str, Any]:
         'operators': set(),
         'objects': set(),
         'manipulation_types': set(),
-        'sequence_lengths': [],
     }
     
-    # Collect statistics
+    # Collect basic statistics (fast - no data loading)
     for idx in range(len(dataset)):
         info = dataset.get_trajectory_info(idx)
         stats['operators'].add(info['operator'])
         stats['objects'].add(info['object'])
         stats['manipulation_types'].add(info['manipulation_type'])
-        
-        # Get sequence length (expensive - loads data)
-        sample = dataset[idx]
-        stats['sequence_lengths'].append(sample['sequence_length'])
     
     # Convert sets to sorted lists
     stats['operators'] = sorted(list(stats['operators']))
     stats['objects'] = sorted(list(stats['objects']))
     stats['manipulation_types'] = sorted(list(stats['manipulation_types']))
     
-    # Compute sequence length statistics
-    import numpy as np
-    seq_lengths = np.array(stats['sequence_lengths'])
-    stats['sequence_stats'] = {
-        'min': int(seq_lengths.min()),
-        'max': int(seq_lengths.max()),
-        'mean': float(seq_lengths.mean()),
-        'std': float(seq_lengths.std()),
-        'median': float(np.median(seq_lengths)),
-    }
-    del stats['sequence_lengths']  # Remove raw data
-    
     # Get manipulation type distribution
     stats['manipulation_distribution'] = dataset.get_manipulation_distribution()
+    
+    # Optionally compute sequence length statistics (expensive - loads all data)
+    if compute_length_stats:
+        try:
+            from tqdm import tqdm
+            sequence_lengths = []
+            
+            # Use progress bar to show loading progress
+            for idx in tqdm(range(len(dataset)), desc="Computing sequence statistics"):
+                sample = dataset[idx]
+                sequence_lengths.append(sample['sequence_length'])
+        except ImportError:
+            # Fallback if tqdm is not available
+            sequence_lengths = []
+            for idx in range(len(dataset)):
+                sample = dataset[idx]
+                sequence_lengths.append(sample['sequence_length'])
+        
+        # Compute sequence length statistics
+        import numpy as np
+        seq_lengths = np.array(sequence_lengths)
+        stats['sequence_stats'] = {
+            'min': int(seq_lengths.min()),
+            'max': int(seq_lengths.max()),
+            'mean': float(seq_lengths.mean()),
+            'std': float(seq_lengths.std()),
+            'median': float(np.median(seq_lengths)),
+        }
     
     return stats
