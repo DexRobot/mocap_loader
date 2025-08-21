@@ -90,7 +90,7 @@ def test_dataset_getitem(create_mock_dataset):
     
     dataset = MANOTrajectoryDataset(
         base_path=str(base_path),
-        sequence_length=100,  # Fixed length
+        max_sequence_length=100,  # Fixed length
     )
     
     # Test getting first item
@@ -113,7 +113,7 @@ def test_dataset_getitem(create_mock_dataset):
     assert isinstance(sample['hand_rot'], torch.Tensor)
     assert isinstance(sample['object_pose'], torch.Tensor)
     
-    # Check shapes with fixed sequence length
+    # Check shapes with fixed max sequence length
     assert sample['hand_pose'].shape[0] == 100
     assert sample['hand_shape'].shape[0] == 100
     assert sample['hand_trans'].shape == (100, 3)
@@ -181,7 +181,7 @@ def test_sequence_padding_truncation(create_mock_dataset):
     # Test truncation
     dataset_short = MANOTrajectoryDataset(
         base_path=str(base_path),
-        sequence_length=30,  # Short sequences
+        max_sequence_length=30,  # Short sequences
     )
     sample = dataset_short[0]
     assert sample['hand_pose'].shape[0] == 30
@@ -189,13 +189,71 @@ def test_sequence_padding_truncation(create_mock_dataset):
     # Test padding
     dataset_long = MANOTrajectoryDataset(
         base_path=str(base_path),
-        sequence_length=200,  # Longer than most sequences
+        max_sequence_length=200,  # Longer than most sequences
     )
     sample = dataset_long[0]
     assert sample['hand_pose'].shape[0] == 200
     
     # Check that actual sequence length is preserved
     assert sample['sequence_length'] <= 200
+
+
+def test_attention_mask(create_mock_dataset):
+    """Test attention mask generation for padded sequences."""
+    base_path, _ = create_mock_dataset
+    
+    # Test with fixed max sequence length (requiring padding)
+    dataset_padded = MANOTrajectoryDataset(
+        base_path=str(base_path),
+        max_sequence_length=200,  # Longer than most sequences to ensure padding
+    )
+    sample = dataset_padded[0]
+    
+    # Check attention mask exists
+    assert 'attention_mask' in sample
+    assert isinstance(sample['attention_mask'], torch.Tensor)
+    
+    # Check attention mask shape matches max sequence length
+    assert sample['attention_mask'].shape == (200,)
+    
+    # Check attention mask values
+    actual_length = sample['sequence_length']
+    attention_mask = sample['attention_mask']
+    
+    # First actual_length values should be 1.0
+    assert torch.all(attention_mask[:actual_length] == 1.0)
+    
+    # Remaining values should be 0.0 (if padded)
+    if actual_length < 200:
+        assert torch.all(attention_mask[actual_length:] == 0.0)
+    
+    # Test with default max sequence length
+    dataset_default = MANOTrajectoryDataset(
+        base_path=str(base_path),
+        # Uses default max_sequence_length=2048
+    )
+    sample = dataset_default[0]
+    
+    # Check attention mask for default length
+    assert 'attention_mask' in sample
+    assert sample['attention_mask'].shape[0] == 2048
+    # First actual_length values should be 1.0
+    actual_length = sample['sequence_length']
+    assert torch.all(sample['attention_mask'][:actual_length] == 1.0)
+    if actual_length < 2048:
+        assert torch.all(sample['attention_mask'][actual_length:] == 0.0)
+    
+    # Test truncation case
+    dataset_truncated = MANOTrajectoryDataset(
+        base_path=str(base_path),
+        max_sequence_length=30,  # Short sequence to ensure truncation
+    )
+    sample = dataset_truncated[0]
+    
+    # Check attention mask for truncated sequence
+    assert sample['attention_mask'].shape == (30,)
+    # All values should be 1.0 for truncated sequences
+    assert torch.all(sample['attention_mask'] == 1.0)
 
 
 def test_suffix_file_filtering(create_mock_dataset):

@@ -22,7 +22,7 @@ class MANOTrajectoryDataset(Dataset):
         operators: Optional[List[str]] = None,
         objects: Optional[List[str]] = None,
         manipulation_types: Optional[List[str]] = None,
-        sequence_length: Optional[int] = None,
+        max_sequence_length: int = 2048,
         include_suffix_files: bool = True,
         device: str = "cpu",
         cache_size: int = 100,
@@ -35,7 +35,8 @@ class MANOTrajectoryDataset(Dataset):
             operators: List of operator IDs (e.g., ["s01", "s02"]). If None, auto-discover
             objects: List of objects (e.g., ["cube2", "cylinder"]). If None, auto-discover
             manipulation_types: List of manipulation types (e.g., ["01", "02", "03"]). If None, auto-discover
-            sequence_length: Fixed sequence length. If specified, sequences will be truncated or padded
+            max_sequence_length: Fixed output sequence length. Trajectories will be
+                truncated or padded to this length. Default: 2048 (covers ~99% of data)
             include_suffix_files: Whether to include files with letter suffixes
             device: PyTorch device for tensors
             cache_size: Maximum number of trajectories to cache in memory
@@ -45,7 +46,7 @@ class MANOTrajectoryDataset(Dataset):
         self.operators = operators
         self.objects = objects
         self.manipulation_types = manipulation_types
-        self.sequence_length = sequence_length
+        self.max_sequence_length = max_sequence_length
         self.include_suffix_files = include_suffix_files
         self.device = device
         self.cache_size = cache_size
@@ -235,23 +236,27 @@ class MANOTrajectoryDataset(Dataset):
         # Extract object pose
         object_pose = raw_data['obj_pose']  # [T, 6] or [T, 7]
         
-        # Handle sequence length if specified
-        if self.sequence_length is not None:
-            if num_frames > self.sequence_length:
-                # Truncate
-                hand_pose = hand_pose[:self.sequence_length]
-                hand_shape = hand_shape[:self.sequence_length]
-                hand_trans = hand_trans[:self.sequence_length]
-                hand_rot = hand_rot[:self.sequence_length]
-                object_pose = object_pose[:self.sequence_length]
-            elif num_frames < self.sequence_length:
-                # Pad with zeros
-                pad_length = self.sequence_length - num_frames
-                hand_pose = np.pad(hand_pose, ((0, pad_length), (0, 0)), mode='constant')
-                hand_shape = np.pad(hand_shape, ((0, pad_length), (0, 0)), mode='constant')
-                hand_trans = np.pad(hand_trans, ((0, pad_length), (0, 0)), mode='constant')
-                hand_rot = np.pad(hand_rot, ((0, pad_length), (0, 0)), mode='constant')
-                object_pose = np.pad(object_pose, ((0, pad_length), (0, 0)), mode='constant')
+        # Handle sequence length - always fixed for batching
+        if num_frames > self.max_sequence_length:
+            # Truncate
+            hand_pose = hand_pose[:self.max_sequence_length]
+            hand_shape = hand_shape[:self.max_sequence_length]
+            hand_trans = hand_trans[:self.max_sequence_length]
+            hand_rot = hand_rot[:self.max_sequence_length]
+            object_pose = object_pose[:self.max_sequence_length]
+        elif num_frames < self.max_sequence_length:
+            # Pad with zeros
+            pad_length = self.max_sequence_length - num_frames
+            hand_pose = np.pad(hand_pose, ((0, pad_length), (0, 0)), mode='constant')
+            hand_shape = np.pad(hand_shape, ((0, pad_length), (0, 0)), mode='constant')
+            hand_trans = np.pad(hand_trans, ((0, pad_length), (0, 0)), mode='constant')
+            hand_rot = np.pad(hand_rot, ((0, pad_length), (0, 0)), mode='constant')
+            object_pose = np.pad(object_pose, ((0, pad_length), (0, 0)), mode='constant')
+        
+        # Create attention mask to distinguish real data from padding
+        actual_length = min(num_frames, self.max_sequence_length)
+        attention_mask = torch.zeros(self.max_sequence_length)
+        attention_mask[:actual_length] = 1.0
         
         # Convert to tensors
         result = {
@@ -260,28 +265,27 @@ class MANOTrajectoryDataset(Dataset):
             'hand_trans': torch.from_numpy(hand_trans).float(),
             'hand_rot': torch.from_numpy(hand_rot).float(),
             'object_pose': torch.from_numpy(object_pose).float(),
-            'sequence_length': min(num_frames, self.sequence_length) if self.sequence_length else num_frames,
+            'attention_mask': attention_mask.float(),
+            'sequence_length': actual_length,
         }
         
         # Add optional data if available
         if 'verts' in raw_data:
             verts = raw_data['verts']
-            if self.sequence_length is not None:
-                if num_frames > self.sequence_length:
-                    verts = verts[:self.sequence_length]
-                elif num_frames < self.sequence_length:
-                    pad_length = self.sequence_length - num_frames
-                    verts = np.pad(verts, ((0, pad_length), (0, 0), (0, 0)), mode='constant')
+            if num_frames > self.max_sequence_length:
+                verts = verts[:self.max_sequence_length]
+            elif num_frames < self.max_sequence_length:
+                pad_length = self.max_sequence_length - num_frames
+                verts = np.pad(verts, ((0, pad_length), (0, 0), (0, 0)), mode='constant')
             result['hand_verts'] = torch.from_numpy(verts).float()
         
         if 'joints' in raw_data:
             joints = raw_data['joints']
-            if self.sequence_length is not None:
-                if num_frames > self.sequence_length:
-                    joints = joints[:self.sequence_length]
-                elif num_frames < self.sequence_length:
-                    pad_length = self.sequence_length - num_frames
-                    joints = np.pad(joints, ((0, pad_length), (0, 0), (0, 0)), mode='constant')
+            if num_frames > self.max_sequence_length:
+                joints = joints[:self.max_sequence_length]
+            elif num_frames < self.max_sequence_length:
+                pad_length = self.max_sequence_length - num_frames
+                joints = np.pad(joints, ((0, pad_length), (0, 0), (0, 0)), mode='constant')
             result['hand_joints'] = torch.from_numpy(joints).float()
         
         # Add useful frame range if available
@@ -313,6 +317,7 @@ class MANOTrajectoryDataset(Dataset):
                 - hand_trans: [T, 3] Global translation
                 - hand_rot: [T, 3] Global rotation (axis-angle)
                 - object_pose: [T, 6/7] Object pose (position + rotation)
+                - attention_mask: [T] Binary mask (1.0 for real data, 0.0 for padding)
                 - sequence_length: Actual sequence length (before padding)
                 - trajectory_id: Unique trajectory identifier
                 - metadata: Additional trajectory information

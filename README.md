@@ -37,7 +37,7 @@ dataset = MANOTrajectoryDataset(
     operators=["s01", "s02"],
     objects=["cube2"],
     manipulation_types=["01", "02", "03"],
-    sequence_length=100,  # Optional: fixed length for batching
+    max_sequence_length=2048,  # Fixed length for batching (default: 2048)
     device="cuda",
     cache_size=50
 )
@@ -57,7 +57,29 @@ for batch in dataloader:
     hand_trans = batch['hand_trans']    # [B, T, 3] Translation
     hand_rot = batch['hand_rot']        # [B, T, 3] Rotation
     object_pose = batch['object_pose']  # [B, T, 6/7] Object pose
+    attention_mask = batch['attention_mask']  # [B, T] Binary mask
     # ... training code
+```
+
+## Attention Masks for Padded Sequences
+
+The dataset automatically generates attention masks to distinguish real data from padding:
+
+```python
+# Attention mask values:
+# - 1.0 for real data frames
+# - 0.0 for padded frames
+
+# Use in loss computation to ignore padded frames
+loss = criterion(predictions, targets)
+loss = loss * attention_mask.unsqueeze(-1)  # Mask padded positions
+loss = loss.sum() / attention_mask.sum()    # Average over real positions only
+
+# Use with transformers
+outputs = model(
+    sequences, 
+    attention_mask=batch['attention_mask']
+)
 ```
 
 ## Dataset Structure

@@ -7,14 +7,18 @@ from mano_dataset import MANOTrajectoryDataset, create_dataloader
 
 def main():
     # Path to your MANO mocap data
-    # Use real data path if available, otherwise use example path
+    import os
     from pathlib import Path
-    base_path = "/mnt/nas/Dataset_project/raw_data/npy_mo_cap"
+    
+    # Get data path from environment variable or command line
+    base_path = os.environ.get('MANO_DATA_PATH', '/path/to/mocap/data')
     
     if not Path(base_path).exists():
-        print(f"Real data path not found: {base_path}")
-        print("Please update base_path with your data location.")
-        base_path = "/path/to/mocap/data"  # Update this path
+        print(f"Data path not found: {base_path}")
+        print("\nPlease set the data path using one of these methods:")
+        print("  1. Set environment variable: export MANO_DATA_PATH=/path/to/data")
+        print("  2. Modify the base_path variable in this script")
+        return
     
     # Create dataset with specific operators and objects
     print("Creating dataset...")
@@ -25,7 +29,6 @@ def main():
         operators=["s02"],          # Specific operators (s02 has most data)
         objects=["cube2"],          # Specific objects
         manipulation_types=["01", "02", "03"],  # Specific manipulation types
-        sequence_length=100,          # Fixed sequence length (optional)
         device="cpu",                # Keep on CPU for DataLoader compatibility
         cache_size=50,
     )
@@ -43,8 +46,17 @@ def main():
     print(f"Hand pose shape: {sample['hand_pose'].shape}")
     print(f"Hand shape params: {sample['hand_shape'].shape}")
     print(f"Object pose shape: {sample['object_pose'].shape}")
+    print(f"Attention mask shape: {sample['attention_mask'].shape}")
     print(f"Sequence length: {sample['sequence_length']}")
     print(f"Metadata: {sample['metadata']}")
+    
+    # Demonstrate attention mask usage
+    if sample['sequence_length'] < 2048:
+        print(f"\nAttention mask (padded sequence):")
+        print(f"  Real frames (mask=1.0): {sample['sequence_length']}")
+        print(f"  Padded frames (mask=0.0): {2048 - sample['sequence_length']}")
+        print(f"  First 10 mask values: {sample['attention_mask'][:10].tolist()}")
+        print(f"  Last 10 mask values: {sample['attention_mask'][-10:].tolist()}")
     
     # Show additional fields if available (from real data)
     if 'hand_verts' in sample:
