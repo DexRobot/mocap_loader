@@ -35,6 +35,11 @@ class RLTrajectoryBuffer:
         'hand_rot': {'dims': 3, 'dtype': torch.float32},
         'object_pose': {'dims': 7, 'dtype': torch.float32},
         'attention_mask': {'dims': None, 'dtype': torch.float32},  # 1D, no feature dim
+        # Metadata fields (1D tensors, no trajectory dimension)
+        'metadata_operator_id': {'dims': None, 'dtype': torch.long},
+        'metadata_object_id': {'dims': None, 'dtype': torch.long},
+        'metadata_manipulation_id': {'dims': None, 'dtype': torch.long},
+        'metadata_trajectory_length': {'dims': None, 'dtype': torch.long},
     }
     
     def __init__(
@@ -98,7 +103,10 @@ class RLTrajectoryBuffer:
             dims = config['dims']
             dtype = config['dtype']
             
-            if dims is None and field_name == 'attention_mask':
+            if field_name.startswith('metadata_'):
+                # Metadata fields are 1D (one value per environment)
+                shape = (self.num_envs,)
+            elif dims is None and field_name == 'attention_mask':
                 # Attention mask is 2D (no feature dimension)
                 shape = (self.num_envs, self.max_length)
             elif dims is not None:
@@ -133,6 +141,9 @@ class RLTrajectoryBuffer:
         if self.verbose and len(env_ids) > 10:
             print(f"Resetting {len(env_ids)} environments...")
         
+        # Get metadata batch for the selected trajectories
+        metadata_batch = self.dataset.get_metadata_batch(traj_indices)
+        
         # Batch load trajectories
         trajectories = []
         for i, traj_idx in enumerate(traj_indices):
@@ -152,6 +163,10 @@ class RLTrajectoryBuffer:
         # Prepare batch tensors on CPU first using field configuration
         batch_data = {}
         for field_name, config in self.field_configs.items():
+            # Skip metadata fields - they're handled separately
+            if field_name.startswith('metadata_'):
+                continue
+                
             dims = config['dims']
             dtype = config['dtype']
             
@@ -174,6 +189,9 @@ class RLTrajectoryBuffer:
             
             # Copy trajectory data for each field
             for field_name in self.field_configs.keys():
+                # Skip metadata fields
+                if field_name.startswith('metadata_'):
+                    continue
                 if field_name == 'object_pose':
                     # Handle object pose (may be 6 or 7 dimensions)
                     obj_pose = traj['object_pose'][:length]
@@ -191,11 +209,19 @@ class RLTrajectoryBuffer:
         
         # Clear buffers for environments being reset
         for field_name in self.field_configs.keys():
-            self.buffers[field_name][env_ids] = 0
+            if not field_name.startswith('metadata_'):
+                self.buffers[field_name][env_ids] = 0
         
-        # Single vectorized copy to GPU buffers
+        # Single vectorized copy to GPU buffers for trajectory data
         for field_name in self.field_configs.keys():
-            self.buffers[field_name][env_ids, :batch_max_len] = batch_data[field_name].to(self.device)
+            if not field_name.startswith('metadata_'):
+                self.buffers[field_name][env_ids, :batch_max_len] = batch_data[field_name].to(self.device)
+        
+        # Update metadata buffers
+        self.buffers['metadata_operator_id'][env_ids] = metadata_batch['operator_ids'].to(self.device)
+        self.buffers['metadata_object_id'][env_ids] = metadata_batch['object_ids'].to(self.device)
+        self.buffers['metadata_manipulation_id'][env_ids] = metadata_batch['manipulation_ids'].to(self.device)
+        self.buffers['metadata_trajectory_length'][env_ids] = metadata_batch['trajectory_lengths'].to(self.device)
         
         # Reset tracking (vectorized)
         self.trajectory_lengths[env_ids] = batch_lengths.to(self.device)
@@ -222,7 +248,12 @@ class RLTrajectoryBuffer:
         # Efficient GPU gather using field configuration
         current_obs = {}
         for field_name in self.field_configs.keys():
-            current_obs[field_name] = self.buffers[field_name][env_indices, time_indices]
+            if field_name.startswith('metadata_'):
+                # Metadata fields are 1D, only indexed by environment
+                current_obs[field_name] = self.buffers[field_name][env_indices]
+            else:
+                # Trajectory fields are indexed by both environment and time
+                current_obs[field_name] = self.buffers[field_name][env_indices, time_indices]
         
         return current_obs
     
@@ -243,10 +274,16 @@ class RLTrajectoryBuffer:
         
         env_indices = torch.arange(self.num_envs, device=self.device)
         
-        return {
-            field_name: self.buffers[field_name][env_indices, clamped_timesteps]
-            for field_name in self.field_configs.keys()
-        }
+        result = {}
+        for field_name in self.field_configs.keys():
+            if field_name.startswith('metadata_'):
+                # Metadata fields are 1D, only indexed by environment
+                result[field_name] = self.buffers[field_name][env_indices]
+            else:
+                # Trajectory fields are indexed by both environment and time
+                result[field_name] = self.buffers[field_name][env_indices, clamped_timesteps]
+        
+        return result
     
     def step(self, auto_reset: bool = True) -> Tuple[Dict[str, Tensor], Tensor]:
         """Advance timesteps and optionally handle resets.
@@ -329,7 +366,12 @@ class RLTrajectoryBuffer:
             dims = config['dims']
             dtype = config['dtype']
             
-            if dims is None and field_name == 'attention_mask':
+            if field_name.startswith('metadata_'):
+                # Metadata fields are 1D (no window dimension)
+                window_data[field_name] = torch.zeros(
+                    (self.num_envs,), device=self.device, dtype=dtype
+                )
+            elif dims is None and field_name == 'attention_mask':
                 # 2D tensor for attention mask
                 window_data[field_name] = torch.zeros(
                     (self.num_envs, window_size), device=self.device, dtype=dtype
@@ -359,8 +401,13 @@ class RLTrajectoryBuffer:
                 
                 # Copy data for all fields
                 for field_name in self.field_configs.keys():
-                    window_data[field_name][env_idx, out_start:out_end] = \
-                        self.buffers[field_name][env_idx, start_t:end_t]
+                    if field_name.startswith('metadata_'):
+                        # Metadata fields are constant per environment, just copy the value
+                        window_data[field_name][env_idx] = self.buffers[field_name][env_idx]
+                    else:
+                        # Trajectory fields need windowing
+                        window_data[field_name][env_idx, out_start:out_end] = \
+                            self.buffers[field_name][env_idx, start_t:end_t]
         
         return window_data
     

@@ -60,6 +60,9 @@ class MANOTrajectoryDataset(Dataset):
         self.trajectory_info = []
         self._discover_trajectories()
         
+        # Build metadata tensors for efficient batched access
+        self._build_metadata_tensors()
+        
         # Configure caching
         self._setup_cache()
         
@@ -160,6 +163,53 @@ class MANOTrajectoryDataset(Dataset):
                 manipulation_type = info['manipulation_type']
                 manipulation_counts[manipulation_type] = manipulation_counts.get(manipulation_type, 0) + 1
             print(f"  Manipulation type distribution: {manipulation_counts}")
+    
+    def _build_metadata_tensors(self):
+        """Convert string metadata to tensor representation for efficient batched access.
+        
+        Creates separate tensors for each metadata field and bidirectional mappings
+        between strings and integer IDs.
+        """
+        num_trajs = len(self.trajectory_info)
+        
+        # Create mappings for string fields
+        self.operator_to_id = {}
+        self.object_to_id = {}
+        self.manipulation_to_id = {}
+        
+        # Build unique mappings
+        for info in self.trajectory_info:
+            if info['operator'] not in self.operator_to_id:
+                self.operator_to_id[info['operator']] = len(self.operator_to_id)
+            if info['object'] not in self.object_to_id:
+                self.object_to_id[info['object']] = len(self.object_to_id)
+            if info['manipulation_type'] not in self.manipulation_to_id:
+                self.manipulation_to_id[info['manipulation_type']] = len(self.manipulation_to_id)
+        
+        # Create reverse mappings for decoding
+        self.id_to_operator = {v: k for k, v in self.operator_to_id.items()}
+        self.id_to_object = {v: k for k, v in self.object_to_id.items()}
+        self.id_to_manipulation = {v: k for k, v in self.manipulation_to_id.items()}
+        
+        # Initialize metadata tensors
+        self.operator_ids = torch.zeros(num_trajs, dtype=torch.long)
+        self.object_ids = torch.zeros(num_trajs, dtype=torch.long)
+        self.manipulation_ids = torch.zeros(num_trajs, dtype=torch.long)
+        # Initialize with -1 to indicate "not yet loaded"
+        self.trajectory_lengths = torch.full((num_trajs,), -1, dtype=torch.long)
+        
+        # Fill metadata tensors (except trajectory_lengths which will be loaded lazily)
+        for idx, info in enumerate(self.trajectory_info):
+            self.operator_ids[idx] = self.operator_to_id[info['operator']]
+            self.object_ids[idx] = self.object_to_id[info['object']]
+            self.manipulation_ids[idx] = self.manipulation_to_id[info['manipulation_type']]
+        
+        if self.verbose:
+            print(f"  Metadata tensors built:")
+            print(f"    - {len(self.operator_to_id)} unique operators")
+            print(f"    - {len(self.object_to_id)} unique objects")
+            print(f"    - {len(self.manipulation_to_id)} unique manipulation types")
+            print(f"    - Trajectory lengths will be loaded on demand")
     
     def _setup_cache(self):
         """Setup LRU cache for trajectory loading."""
@@ -329,6 +379,10 @@ class MANOTrajectoryDataset(Dataset):
         # Load trajectory (cached)
         data = self._load_trajectory_cached(str(traj_path))
         
+        # Update trajectory length if not yet loaded (lazy loading)
+        if self.trajectory_lengths[idx] == -1:
+            self.trajectory_lengths[idx] = min(data['num_frames'], self.max_sequence_length)
+        
         # Process into tensors
         processed = self._process_trajectory(data)
         
@@ -340,6 +394,14 @@ class MANOTrajectoryDataset(Dataset):
             'manipulation_type': traj_info['manipulation_type'],
             'sequence_id': traj_info['sequence_id'],
             'path': str(traj_path),
+        }
+        
+        # Add metadata tensors for efficient batched access
+        processed['metadata_tensors'] = {
+            'operator_id': self.operator_ids[idx],
+            'object_id': self.object_ids[idx],
+            'manipulation_id': self.manipulation_ids[idx],
+            'trajectory_length': self.trajectory_lengths[idx],
         }
         
         return processed
@@ -381,3 +443,76 @@ class MANOTrajectoryDataset(Dataset):
             if info['manipulation_type'] == manipulation_type:
                 indices.append(idx)
         return indices
+    
+    def preload_all_lengths(self, verbose: bool = False) -> None:
+        """Preload all trajectory lengths if needed for analysis.
+        
+        This is optional - lengths are normally loaded on demand.
+        Use this if you need all lengths immediately (e.g., for statistics).
+        
+        Args:
+            verbose: Whether to print progress
+        """
+        unloaded_mask = self.trajectory_lengths == -1
+        unloaded_indices = torch.where(unloaded_mask)[0]
+        
+        if len(unloaded_indices) == 0:
+            if verbose:
+                print("All trajectory lengths already loaded")
+            return
+        
+        if verbose:
+            print(f"Loading lengths for {len(unloaded_indices)} trajectories...")
+        
+        for i, idx in enumerate(unloaded_indices):
+            idx_int = idx.item()
+            traj_path = self.trajectory_paths[idx_int]
+            data = self._load_trajectory_cached(str(traj_path))
+            self.trajectory_lengths[idx_int] = min(data['num_frames'], self.max_sequence_length)
+            
+            if verbose and (i + 1) % 100 == 0:
+                print(f"  Loaded {i + 1}/{len(unloaded_indices)} trajectories...")
+        
+        if verbose:
+            print(f"  All lengths loaded. Min: {self.trajectory_lengths.min().item()}, "
+                  f"Max: {self.trajectory_lengths.max().item()}, "
+                  f"Mean: {self.trajectory_lengths.float().mean().item():.1f}")
+    
+    def get_metadata_batch(self, indices: torch.Tensor) -> Dict[str, torch.Tensor]:
+        """Get metadata tensors for multiple trajectories.
+        
+        Provides efficient batched access to metadata without iterating through
+        individual trajectories.
+        
+        Args:
+            indices: [N] tensor of trajectory indices
+            
+        Returns:
+            Dictionary containing:
+                - operator_ids: [N] tensor of operator IDs
+                - object_ids: [N] tensor of object IDs
+                - manipulation_ids: [N] tensor of manipulation type IDs
+                - trajectory_lengths: [N] tensor of trajectory lengths
+        """
+        if isinstance(indices, list):
+            indices = torch.tensor(indices, dtype=torch.long)
+        
+        # Check if any trajectory lengths need to be loaded
+        lengths = self.trajectory_lengths[indices]
+        unloaded_mask = lengths == -1
+        
+        if unloaded_mask.any():
+            # Load trajectories that haven't been loaded yet
+            unloaded_indices = indices[unloaded_mask]
+            for idx in unloaded_indices:
+                idx_int = idx.item()
+                traj_path = self.trajectory_paths[idx_int]
+                data = self._load_trajectory_cached(str(traj_path))
+                self.trajectory_lengths[idx_int] = min(data['num_frames'], self.max_sequence_length)
+        
+        return {
+            'operator_ids': self.operator_ids[indices],
+            'object_ids': self.object_ids[indices],
+            'manipulation_ids': self.manipulation_ids[indices],
+            'trajectory_lengths': self.trajectory_lengths[indices],
+        }

@@ -12,7 +12,10 @@ from mano_dataset.rl_buffer import RLTrajectoryBuffer
 
 def create_mock_trajectory(
     sequence_length: int = 100,
-    trajectory_id: str = "test_traj"
+    trajectory_id: str = "test_traj",
+    operator_id: int = 0,
+    object_id: int = 0,
+    manipulation_id: int = 0
 ) -> Dict[str, Any]:
     """Create a mock trajectory for testing."""
     return {
@@ -24,6 +27,12 @@ def create_mock_trajectory(
         'attention_mask': torch.ones(sequence_length),
         'sequence_length': sequence_length,
         'trajectory_id': trajectory_id,
+        'metadata_tensors': {
+            'operator_id': torch.tensor(operator_id),
+            'object_id': torch.tensor(object_id),
+            'manipulation_id': torch.tensor(manipulation_id),
+            'trajectory_length': torch.tensor(sequence_length),
+        }
     }
 
 
@@ -42,12 +51,36 @@ def create_mock_dataset(
             self.trajectories = []
             self.trajectory_paths = []
             
+            # Create metadata tensors for compatibility
+            self.operator_ids = torch.zeros(num_trajectories, dtype=torch.long)
+            self.object_ids = torch.zeros(num_trajectories, dtype=torch.long)
+            self.manipulation_ids = torch.zeros(num_trajectories, dtype=torch.long)
+            self.trajectory_lengths = torch.zeros(num_trajectories, dtype=torch.long)
+            
+            # Create mock mappings
+            self.operator_to_id = {'op0': 0, 'op1': 1}
+            self.object_to_id = {'obj0': 0, 'obj1': 1}
+            self.manipulation_to_id = {'manip0': 0, 'manip1': 1}
+            self.id_to_operator = {v: k for k, v in self.operator_to_id.items()}
+            self.id_to_object = {v: k for k, v in self.object_to_id.items()}
+            self.id_to_manipulation = {v: k for k, v in self.manipulation_to_id.items()}
+            
             # Create mock trajectories
             for i in range(num_trajectories):
                 seq_len = np.random.randint(min_length, max_length + 1)
-                traj = create_mock_trajectory(seq_len, f"traj_{i}")
+                # Vary metadata for diversity
+                op_id = i % 2
+                obj_id = i % 2
+                manip_id = i % 2
+                traj = create_mock_trajectory(seq_len, f"traj_{i}", op_id, obj_id, manip_id)
                 self.trajectories.append(traj)
                 self.trajectory_paths.append(f"mock_path_{i}")
+                
+                # Fill metadata tensors
+                self.operator_ids[i] = op_id
+                self.object_ids[i] = obj_id
+                self.manipulation_ids[i] = manip_id
+                self.trajectory_lengths[i] = min(seq_len, max_sequence_length)
         
         def __len__(self):
             return len(self.trajectories)
@@ -76,7 +109,19 @@ def create_mock_dataset(
                 result['sequence_length'] = seq_len
             
             result['trajectory_id'] = traj['trajectory_id']
+            result['metadata_tensors'] = traj['metadata_tensors']
             return result
+        
+        def get_metadata_batch(self, indices):
+            """Get metadata for multiple trajectories."""
+            if isinstance(indices, list):
+                indices = torch.tensor(indices, dtype=torch.long)
+            return {
+                'operator_ids': self.operator_ids[indices],
+                'object_ids': self.object_ids[indices],
+                'manipulation_ids': self.manipulation_ids[indices],
+                'trajectory_lengths': self.trajectory_lengths[indices],
+            }
     
     return MockDataset()
 
@@ -138,9 +183,11 @@ class TestRLTrajectoryBuffer:
         """Test getting current observations."""
         obs = rl_buffer.get_current_observations()
         
-        # Check returned keys
+        # Check returned keys - now includes metadata fields
         expected_keys = {'hand_pose', 'hand_shape', 'hand_trans', 
-                        'hand_rot', 'object_pose', 'attention_mask'}
+                        'hand_rot', 'object_pose', 'attention_mask',
+                        'metadata_operator_id', 'metadata_object_id',
+                        'metadata_manipulation_id', 'metadata_trajectory_length'}
         assert set(obs.keys()) == expected_keys
         
         # Check shapes
@@ -151,6 +198,12 @@ class TestRLTrajectoryBuffer:
         assert obs['hand_rot'].shape == (num_envs, 3)
         assert obs['object_pose'].shape == (num_envs, 7)
         assert obs['attention_mask'].shape == (num_envs,)
+        
+        # Check metadata shapes
+        assert obs['metadata_operator_id'].shape == (num_envs,)
+        assert obs['metadata_object_id'].shape == (num_envs,)
+        assert obs['metadata_manipulation_id'].shape == (num_envs,)
+        assert obs['metadata_trajectory_length'].shape == (num_envs,)
         
         # Check that observations are from timestep 0
         for env_idx in range(num_envs):
@@ -320,6 +373,17 @@ class TestRLTrajectoryBuffer:
             def __init__(self, base_dataset):
                 self.trajectories = base_dataset.trajectories
                 self.max_sequence_length = base_dataset.max_sequence_length
+                # Copy metadata attributes from base dataset
+                self.operator_ids = base_dataset.operator_ids
+                self.object_ids = base_dataset.object_ids
+                self.manipulation_ids = base_dataset.manipulation_ids
+                self.trajectory_lengths = base_dataset.trajectory_lengths
+                self.operator_to_id = base_dataset.operator_to_id
+                self.object_to_id = base_dataset.object_to_id
+                self.manipulation_to_id = base_dataset.manipulation_to_id
+                self.id_to_operator = base_dataset.id_to_operator
+                self.id_to_object = base_dataset.id_to_object
+                self.id_to_manipulation = base_dataset.id_to_manipulation
             
             def __len__(self):
                 return len(self.trajectories)
@@ -335,8 +399,20 @@ class TestRLTrajectoryBuffer:
                     'attention_mask': traj['attention_mask'][:self.max_sequence_length],
                     'sequence_length': min(traj['sequence_length'], self.max_sequence_length),
                     'trajectory_id': traj['trajectory_id'],
+                    'metadata_tensors': traj['metadata_tensors'],
                 }
                 return result
+            
+            def get_metadata_batch(self, indices):
+                """Get metadata for multiple trajectories."""
+                if isinstance(indices, list):
+                    indices = torch.tensor(indices, dtype=torch.long)
+                return {
+                    'operator_ids': self.operator_ids[indices],
+                    'object_ids': self.object_ids[indices],
+                    'manipulation_ids': self.manipulation_ids[indices],
+                    'trajectory_lengths': self.trajectory_lengths[indices],
+                }
         
         dataset_6d = MockDataset6D(mock_dataset)
         
