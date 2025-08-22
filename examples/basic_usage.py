@@ -63,8 +63,8 @@ def main():
         print(f"Hand vertices shape: {sample['hand_verts'].shape}")
     if 'hand_joints' in sample:
         print(f"Hand joints shape: {sample['hand_joints'].shape}")
-    if 'useful_start_frame' in sample:
-        print(f"Useful frames: {sample['useful_start_frame']} - {sample['useful_end_frame']}")
+    if 'active_start_frame' in sample:
+        print(f"Active frames: {sample['active_start_frame']} - {sample['active_end_frame']}")
     
     # Create a DataLoader for batched loading
     print("\n--- DataLoader Example ---")

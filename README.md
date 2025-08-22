@@ -110,7 +110,7 @@ Each `.npy` file contains a dictionary with:
   - `global_rotation`: `[T, 3]` - Global rotation (axis-angle)
   - `shape`: `[10]` - Shape parameters (static or per-frame)
 - `timestamp`: `[T]` - Time stamps
-- (Optional) `useful_data_start_frame`, `terminal_frame` - Useful frame range
+- (Optional) Raw data contains `useful_data_start_frame`, `terminal_frame` - exposed as `active_start_frame`, `active_end_frame` in API (frames where object manipulation is actively happening)
 
 ## Advanced Usage
 

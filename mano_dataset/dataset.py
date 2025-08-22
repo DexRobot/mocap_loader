@@ -338,10 +338,10 @@ class MANOTrajectoryDataset(Dataset):
                 joints = np.pad(joints, ((0, pad_length), (0, 0), (0, 0)), mode='constant')
             result['hand_joints'] = torch.from_numpy(joints).float()
         
-        # Add useful frame range if available
+        # Add active frame range if available (where object manipulation is happening)
         if data['has_useful_frame_info']:
-            result['useful_start_frame'] = raw_data['useful_data_start_frame']
-            result['useful_end_frame'] = raw_data['terminal_frame']
+            result['active_start_frame'] = raw_data['useful_data_start_frame']
+            result['active_end_frame'] = raw_data['terminal_frame']
         
         # Move to device if not CPU
         if self.device != "cpu":
