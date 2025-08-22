@@ -10,7 +10,7 @@ from typing import Dict, Optional, Tuple, Any
 import torch
 from torch import Tensor
 
-from .dataset import MANOTrajectoryDataset
+from .dataset import HandTrajectoryDataset
 
 
 class RLTrajectoryBuffer:
@@ -44,7 +44,7 @@ class RLTrajectoryBuffer:
     
     def __init__(
         self, 
-        dataset: MANOTrajectoryDataset,
+        dataset: HandTrajectoryDataset,
         num_envs: int,
         max_trajectory_length: Optional[int] = None,
         device: str = "cuda",
@@ -53,7 +53,7 @@ class RLTrajectoryBuffer:
         """Initialize the RL trajectory buffer.
         
         Args:
-            dataset: MANOTrajectoryDataset instance to sample trajectories from
+            dataset: HandTrajectoryDataset instance to sample trajectories from
             num_envs: Number of parallel environments
             max_trajectory_length: Maximum trajectory length for buffer allocation.
                 If None, uses dataset.max_sequence_length

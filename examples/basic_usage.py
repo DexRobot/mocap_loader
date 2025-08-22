@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Basic usage example for MANOTrajectoryDataset."""
+"""Basic usage example for HandTrajectoryDataset."""
 
 import torch
-from mano_dataset import MANOTrajectoryDataset, create_dataloader
+from hand_trajectory_loader import HandTrajectoryDataset, create_dataloader
 
 
 def main():
@@ -24,7 +24,7 @@ def main():
     print("Creating dataset...")
     print(f"Using data from: {base_path}")
     
-    dataset = MANOTrajectoryDataset(
+    dataset = HandTrajectoryDataset(
         base_path=base_path,
         operators=["s02"],          # Specific operators (s02 has most data)
         objects=["cube2"],          # Specific objects

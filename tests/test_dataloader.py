@@ -6,8 +6,8 @@ import shutil
 from pathlib import Path
 import time
 
-from mano_dataset import MANOTrajectoryDataset, create_dataloader
-from mano_dataset.utils import (
+from hand_trajectory_loader import HandTrajectoryDataset, create_dataloader
+from hand_trajectory_loader.utils import (
     split_dataset,
     create_manipulation_balanced_sampler,
     collate_variable_length,
@@ -56,7 +56,7 @@ def create_test_dataset():
                     
                     np.save(npy_file, mock_data)
     
-    dataset = MANOTrajectoryDataset(base_path=str(base_path))
+    dataset = HandTrajectoryDataset(base_path=str(base_path))
     
     yield dataset
     
@@ -67,10 +67,10 @@ def create_test_dataset():
 def test_basic_dataloader(create_test_dataset):
     """Test basic DataLoader functionality."""
     # Need to recreate dataset with fixed sequence length for batching
-    from mano_dataset import MANOTrajectoryDataset
-    dataset = MANOTrajectoryDataset(
+    from hand_trajectory_loader import HandTrajectoryDataset
+    dataset = HandTrajectoryDataset(
         base_path=str(create_test_dataset.base_path),
-        sequence_length=100,  # Fixed length for batching
+        max_sequence_length=100,  # Fixed length for batching
     )
     
     dataloader = create_dataloader(
@@ -101,10 +101,10 @@ def test_basic_dataloader(create_test_dataset):
 def test_parallel_loading(create_test_dataset):
     """Test parallel loading with multiple workers."""
     # Need fixed sequence length for batching
-    from mano_dataset import MANOTrajectoryDataset
-    dataset = MANOTrajectoryDataset(
+    from hand_trajectory_loader import HandTrajectoryDataset
+    dataset = HandTrajectoryDataset(
         base_path=str(create_test_dataset.base_path),
-        sequence_length=100,  # Fixed length for batching
+        max_sequence_length=100,  # Fixed length for batching
     )
     
     # Single worker
@@ -173,10 +173,10 @@ def test_dataset_splitting(create_test_dataset):
 def test_manipulation_balanced_sampler(create_test_dataset):
     """Test action-balanced sampling."""
     # Need fixed sequence length
-    from mano_dataset import MANOTrajectoryDataset
-    dataset = MANOTrajectoryDataset(
+    from hand_trajectory_loader import HandTrajectoryDataset
+    dataset = HandTrajectoryDataset(
         base_path=str(create_test_dataset.base_path),
-        sequence_length=100,
+        max_sequence_length=100,
     )
     
     sampler = create_manipulation_balanced_sampler(
@@ -210,9 +210,9 @@ def test_variable_length_collate(create_test_dataset):
     
     # Don't set sequence_length to test variable lengths
     temp_dir = Path(dataset.base_path).parent
-    dataset_var = MANOTrajectoryDataset(
+    dataset_var = HandTrajectoryDataset(
         base_path=str(dataset.base_path),
-        sequence_length=None,  # Variable length
+        # Use default max_sequence_length for variable length handling
     )
     
     # Create loader with custom collate
@@ -243,7 +243,7 @@ def test_dataset_statistics(create_test_dataset):
     """Test dataset statistics computation."""
     dataset = create_test_dataset
     
-    stats = get_dataset_statistics(dataset)
+    stats = get_dataset_statistics(dataset, compute_length_stats=True)
     
     # Check required fields
     assert 'num_trajectories' in stats
@@ -274,10 +274,10 @@ def test_pin_memory(create_test_dataset):
         pytest.skip("CUDA not available")
     
     # Need fixed sequence length
-    from mano_dataset import MANOTrajectoryDataset
-    dataset = MANOTrajectoryDataset(
+    from hand_trajectory_loader import HandTrajectoryDataset
+    dataset = HandTrajectoryDataset(
         base_path=str(create_test_dataset.base_path),
-        sequence_length=100,
+        max_sequence_length=100,
     )
     
     loader = create_dataloader(
@@ -296,10 +296,10 @@ def test_pin_memory(create_test_dataset):
 def test_drop_last(create_test_dataset):
     """Test drop_last functionality."""
     # Need fixed sequence length for batching
-    from mano_dataset import MANOTrajectoryDataset
-    dataset = MANOTrajectoryDataset(
+    from hand_trajectory_loader import HandTrajectoryDataset
+    dataset = HandTrajectoryDataset(
         base_path=str(create_test_dataset.base_path),
-        sequence_length=100,  # Fixed length for batching
+        max_sequence_length=100,  # Fixed length for batching
     )
     
     # Assuming dataset has 12 items (3 actions × 4 sequences)
@@ -338,9 +338,9 @@ def test_dataloader_performance(create_test_dataset):
     dataset = create_test_dataset
     
     # Fixed sequence length for consistent timing
-    dataset_fixed = MANOTrajectoryDataset(
+    dataset_fixed = HandTrajectoryDataset(
         base_path=str(dataset.base_path),
-        sequence_length=100,
+        max_sequence_length=100,
     )
     
     loader = create_dataloader(

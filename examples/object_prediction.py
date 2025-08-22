@@ -14,8 +14,8 @@ import torch.nn as nn
 import torch.optim as optim
 from tqdm import tqdm
 
-from mano_dataset import MANOTrajectoryDataset, create_dataloader
-from mano_dataset.utils import split_dataset
+from hand_trajectory_loader import HandTrajectoryDataset, create_dataloader
+from hand_trajectory_loader.utils import split_dataset
 
 
 class ObjectTrajectoryPredictor(nn.Module):
@@ -233,7 +233,7 @@ def main():
     
     # Create dataset
     print("\nLoading dataset...")
-    dataset = MANOTrajectoryDataset(
+    dataset = HandTrajectoryDataset(
         base_path=str(base_path),
         operators=["s02"],  # Use s02 which has most data
         objects=["cube2"],  # Focus on one object type

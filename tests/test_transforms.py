@@ -3,7 +3,7 @@ import numpy as np
 import torch
 from scipy.spatial.transform import Rotation as R
 
-from mano_dataset.transforms import (
+from hand_trajectory_loader.transforms import (
     axis_angle_to_quaternion,
     euler_to_quaternion,
     quaternion_multiply,

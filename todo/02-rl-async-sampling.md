@@ -34,7 +34,7 @@ class RLTrajectoryBuffer:
     
     def __init__(
         self, 
-        dataset: MANOTrajectoryDataset,
+        dataset: HandTrajectoryDataset,
         num_envs: int,
         max_trajectory_length: int,
         device: str = "cuda"
@@ -186,7 +186,7 @@ def reset_envs_fully_vectorized(self, env_ids: torch.Tensor):
 
 ```python
 # Initialize once
-dataset = MANOTrajectoryDataset(base_path="/data")
+dataset = HandTrajectoryDataset(base_path="/data")
 buffer = RLTrajectoryBuffer(
     dataset=dataset,
     num_envs=1024,

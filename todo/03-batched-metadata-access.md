@@ -23,7 +23,7 @@ Current metadata is stored as dictionaries per trajectory:
 Convert metadata to tensor representation during dataset initialization:
 
 ```python
-class MANOTrajectoryDataset(Dataset):
+class HandTrajectoryDataset(Dataset):
     def __init__(self, ...):
         # ... existing code ...
         
@@ -172,7 +172,7 @@ class RLTrajectoryBuffer:
 
 ```python
 def test_metadata_tensors():
-    dataset = MANOTrajectoryDataset(base_path="/data")
+    dataset = HandTrajectoryDataset(base_path="/data")
     
     # Check mappings
     assert 'cube2' in dataset.object_to_id

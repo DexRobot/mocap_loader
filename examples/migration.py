@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Migration guide from BatchMocapDataLoader to MANOTrajectoryDataset."""
+"""Migration guide from BatchMocapDataLoader to HandTrajectoryDataset."""
 
 import torch
 from pathlib import Path
@@ -46,18 +46,18 @@ def old_style_loading():
 
 
 def new_style_loading():
-    """Example of new MANOTrajectoryDataset usage."""
-    print("\n=== New Style (MANOTrajectoryDataset) ===\n")
+    """Example of new HandTrajectoryDataset usage."""
+    print("\n=== New Style (HandTrajectoryDataset) ===\n")
     
-    from mano_dataset import MANOTrajectoryDataset, create_dataloader
-    from mano_dataset.transforms import (
+    from hand_trajectory_loader import HandTrajectoryDataset, create_dataloader
+    from hand_trajectory_loader.transforms import (
         axis_angle_to_quaternion,
         mano_pose_to_joint_angles,
         apply_hand_rotation_offset
     )
     
     # Initialize dataset (replaces BatchMocapDataLoader)
-    dataset = MANOTrajectoryDataset(
+    dataset = HandTrajectoryDataset(
         base_path="/data",
         operators=["s02"],  # Now called 'operators' and is a list
         objects=["cube2"],  # Now called 'objects' and is a list
@@ -105,11 +105,11 @@ def parallel_loading_example():
     """Demonstrate parallel loading with DataLoader."""
     print("\n=== Parallel Loading (New Feature) ===\n")
     
-    from mano_dataset import MANOTrajectoryDataset, create_dataloader
+    from hand_trajectory_loader import HandTrajectoryDataset, create_dataloader
     import time
     
     # Create dataset
-    dataset = MANOTrajectoryDataset(
+    dataset = HandTrajectoryDataset(
         base_path="/data",
         operators=["s01", "s02"],
         sequence_length=100,  # Fixed length for batching
@@ -147,11 +147,11 @@ def trajectory_manager_migration():
     """Migrate from TrajectoryManager to dataset subsets."""
     print("\n=== TrajectoryManager Migration ===\n")
     
-    from mano_dataset import MANOTrajectoryDataset
+    from hand_trajectory_loader import HandTrajectoryDataset
     from torch.utils.data import Subset
     import random
     
-    dataset = MANOTrajectoryDataset(
+    dataset = HandTrajectoryDataset(
         base_path="/data",
         operators=["s01", "s02"],
     )
@@ -209,7 +209,7 @@ def main():
     
     print("\n" + "=" * 50)
     print("Migration Summary:")
-    print("- Replace BatchMocapDataLoader with MANOTrajectoryDataset")
+    print("- Replace BatchMocapDataLoader with HandTrajectoryDataset")
     print("- Use DataLoader for parallel loading (major speedup)")
     print("- Access data directly as tensors (no separate MocapDataLoader)")
     print("- Use transforms module for conversions")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Integration tests for MANOTrajectoryDataset with real data pipeline."""
+"""Integration tests for HandTrajectoryDataset with real data pipeline."""
 
 import sys
 import os
@@ -10,7 +10,7 @@ import torch
 import torch.nn as nn
 from pathlib import Path
 
-from mano_dataset import MANOTrajectoryDataset, create_dataloader
+from hand_trajectory_loader import HandTrajectoryDataset, create_dataloader
 
 
 class SimpleHandModel(nn.Module):
@@ -51,12 +51,12 @@ def test_training_pipeline():
     # Setup dataset
     base_path = "/mnt/nas/Dataset_project/raw_data/npy_mo_cap"
     
-    dataset = MANOTrajectoryDataset(
+    dataset = HandTrajectoryDataset(
         base_path=base_path,
         operators=["s02"],
         objects=["cube2"],
         manipulation_types=["01"],
-        sequence_length=100,  # Fixed for batching
+        max_sequence_length=100,  # Fixed for batching
         device="cpu",
     )
     
@@ -127,12 +127,12 @@ def test_data_augmentation():
     base_path = "/mnt/nas/Dataset_project/raw_data/npy_mo_cap"
     
     # Create dataset
-    dataset = MANOTrajectoryDataset(
+    dataset = HandTrajectoryDataset(
         base_path=base_path,
         operators=["s02"],
         objects=["cube2"],
         manipulation_types=["01"],
-        sequence_length=150,
+        max_sequence_length=150,
         device="cpu",
     )
     
@@ -177,12 +177,12 @@ def test_multi_gpu_loading():
     base_path = "/mnt/nas/Dataset_project/raw_data/npy_mo_cap"
     
     # Create dataset
-    dataset = MANOTrajectoryDataset(
+    dataset = HandTrajectoryDataset(
         base_path=base_path,
         operators=["s02"],
         objects=["cube2"],
         manipulation_types=["01", "02"],
-        sequence_length=100,
+        max_sequence_length=100,
         device="cpu",  # Keep on CPU for DataLoader
     )
     
@@ -232,12 +232,12 @@ def test_memory_efficiency():
     print(f"Initial memory usage: {initial_mem:.1f} MB")
     
     # Create dataset with caching
-    dataset = MANOTrajectoryDataset(
+    dataset = HandTrajectoryDataset(
         base_path=base_path,
         operators=["s02"],
         objects=["cube2"],
         manipulation_types=["01"],
-        sequence_length=100,
+        max_sequence_length=100,
         device="cpu",
         cache_size=10,  # Small cache for testing
     )
@@ -282,7 +282,7 @@ def test_error_handling():
     
     # Test invalid operator
     try:
-        dataset = MANOTrajectoryDataset(
+        dataset = HandTrajectoryDataset(
             base_path=base_path,
             operators=["s99"],  # Non-existent operator
             device="cpu",
@@ -293,7 +293,7 @@ def test_error_handling():
     
     # Test invalid object type
     try:
-        dataset = MANOTrajectoryDataset(
+        dataset = HandTrajectoryDataset(
             base_path=base_path,
             operators=["s02"],
             objects=["invalid_object"],  # Non-existent object
@@ -305,7 +305,7 @@ def test_error_handling():
     
     # Test empty action filter
     try:
-        dataset = MANOTrajectoryDataset(
+        dataset = HandTrajectoryDataset(
             base_path=base_path,
             operators=["s02"],
             objects=["cube2"],
@@ -321,7 +321,7 @@ def test_error_handling():
 
 def main():
     """Run all integration tests."""
-    print("Integration Tests for MANOTrajectoryDataset")
+    print("Integration Tests for HandTrajectoryDataset")
     print("=" * 60)
     
     # Check if real data exists

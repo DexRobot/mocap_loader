@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test MANOTrajectoryDataset with real NPY data."""
+"""Test HandTrajectoryDataset with real NPY data."""
 
 import sys
 import os
@@ -9,7 +9,7 @@ import numpy as np
 import torch
 from pathlib import Path
 
-from mano_dataset import MANOTrajectoryDataset, create_dataloader
+from hand_trajectory_loader import HandTrajectoryDataset, create_dataloader
 
 
 def test_single_trajectory():
@@ -22,7 +22,7 @@ def test_single_trajectory():
     base_path = "/mnt/nas/Dataset_project/raw_data/npy_mo_cap"
     
     # Create dataset for s02/cube2
-    dataset = MANOTrajectoryDataset(
+    dataset = HandTrajectoryDataset(
         base_path=base_path,
         operators=["s02"],
         objects=["cube2"],
@@ -75,7 +75,7 @@ def test_multiple_operators():
     
     for operator in operators_to_test:
         try:
-            dataset = MANOTrajectoryDataset(
+            dataset = HandTrajectoryDataset(
                 base_path=base_path,
                 operators=[operator],
                 device="cpu",
@@ -104,11 +104,11 @@ def test_dataloader():
     base_path = "/mnt/nas/Dataset_project/raw_data/npy_mo_cap"
     
     # Create dataset with fixed sequence length for batching
-    dataset = MANOTrajectoryDataset(
+    dataset = HandTrajectoryDataset(
         base_path=base_path,
-        collectors=["s02"],
-        object_types=["cube2"],
-        sequence_length=100,  # Fixed length for batching
+        operators=["s02"],
+        objects=["cube2"],
+        max_sequence_length=100,  # Fixed length for batching
         device="cpu",
     )
     
@@ -158,9 +158,9 @@ def test_filtering():
     for i, filters in enumerate(test_cases):
         print(f"\nTest case {i+1}: {filters}")
         try:
-            dataset = MANOTrajectoryDataset(
+            dataset = HandTrajectoryDataset(
                 base_path=base_path,
-                collectors=["s02"],
+                operators=["s02"],
                 **filters,
                 device="cpu",
             )
@@ -193,12 +193,12 @@ def test_sequence_length_handling():
     base_path = "/mnt/nas/Dataset_project/raw_data/npy_mo_cap"
     
     # Test with no fixed length (variable)
-    dataset_var = MANOTrajectoryDataset(
+    dataset_var = HandTrajectoryDataset(
         base_path=base_path,
         operators=["s02"],
         objects=["cube2"],
         manipulation_types=["01"],
-        sequence_length=None,  # Variable length
+        # Use default max_sequence_length for variable length handling
         device="cpu",
     )
     
@@ -209,12 +209,12 @@ def test_sequence_length_handling():
     
     # Test with fixed length
     fixed_length = 150
-    dataset_fixed = MANOTrajectoryDataset(
+    dataset_fixed = HandTrajectoryDataset(
         base_path=base_path,
         operators=["s02"],
         objects=["cube2"],
         manipulation_types=["01"],
-        sequence_length=fixed_length,
+        max_sequence_length=fixed_length,
         device="cpu",
     )
     
@@ -229,7 +229,7 @@ def test_sequence_length_handling():
 
 def main():
     """Run all tests."""
-    print("Testing MANOTrajectoryDataset with Real NPY Data")
+    print("Testing HandTrajectoryDataset with Real NPY Data")
     print("=" * 60)
     
     # Check if real data exists

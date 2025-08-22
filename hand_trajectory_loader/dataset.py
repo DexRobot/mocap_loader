@@ -8,7 +8,7 @@ import torch
 from torch.utils.data import Dataset
 
 
-class MANOTrajectoryDataset(Dataset):
+class HandTrajectoryDataset(Dataset):
     """PyTorch Dataset for MANO manipulation trajectories.
     
     This dataset loads MANO hand motion capture trajectories from NPY files,
@@ -66,7 +66,7 @@ class MANOTrajectoryDataset(Dataset):
         # Configure caching
         self._setup_cache()
         
-        print(f"MANOTrajectoryDataset initialized:")
+        print(f"HandTrajectoryDataset initialized:")
         print(f"  Base path: {self.base_path}")
         print(f"  Found {len(self.trajectory_paths)} trajectories")
         print(f"  Device: {self.device}")

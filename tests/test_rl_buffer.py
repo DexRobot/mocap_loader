@@ -6,8 +6,8 @@ import numpy as np
 from pathlib import Path
 from typing import Dict, Any
 
-from mano_dataset import MANOTrajectoryDataset
-from mano_dataset.rl_buffer import RLTrajectoryBuffer
+from hand_trajectory_loader import HandTrajectoryDataset
+from hand_trajectory_loader.rl_buffer import RLTrajectoryBuffer
 
 
 def create_mock_trajectory(
@@ -41,10 +41,10 @@ def create_mock_dataset(
     min_length: int = 50,
     max_length: int = 200,
     max_sequence_length: int = 300
-) -> MANOTrajectoryDataset:
+) -> HandTrajectoryDataset:
     """Create a mock dataset for testing."""
     
-    class MockDataset(MANOTrajectoryDataset):
+    class MockDataset(HandTrajectoryDataset):
         def __init__(self):
             # Skip normal initialization
             self.max_sequence_length = max_sequence_length
@@ -400,7 +400,7 @@ class TestRLTrajectoryBuffer:
     def test_variable_object_pose_dimensions(self, mock_dataset):
         """Test handling of 6D vs 7D object poses."""
         # Modify dataset to return 6D object poses
-        class MockDataset6D(MANOTrajectoryDataset):
+        class MockDataset6D(HandTrajectoryDataset):
             def __init__(self, base_dataset):
                 self.trajectories = base_dataset.trajectories
                 self.max_sequence_length = base_dataset.max_sequence_length

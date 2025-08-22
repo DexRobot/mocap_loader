@@ -4,7 +4,7 @@ import time
 import tempfile
 import numpy as np
 from pathlib import Path
-from mano_dataset import MANOTrajectoryDataset
+from hand_trajectory_loader import HandTrajectoryDataset
 
 
 def create_test_dataset(base_path: Path, num_trajectories: int):
@@ -63,7 +63,7 @@ def benchmark_initialization(num_trajectories: int):
         print("-" * 40)
         
         start = time.time()
-        dataset = MANOTrajectoryDataset(base_path=str(base), verbose=False)
+        dataset = HandTrajectoryDataset(base_path=str(base), verbose=False)
         init_time = time.time() - start
         
         print(f"✅ Initialization time: {init_time:.4f} seconds")

@@ -4,10 +4,10 @@ with open("README.md", "r", encoding="utf-8") as fh:
     long_description = fh.read()
 
 setup(
-    name="mano-mocap-dataset",
+    name="hand-trajectory-loader",
     version="0.1.0",
-    author="MANO Dataset Team",
-    description="PyTorch Dataset for MANO hand motion capture trajectories",
+    author="Hand Trajectory Loader Team",
+    description="PyTorch Dataset loader for human hand motion capture trajectories",
     long_description=long_description,
     long_description_content_type="text/markdown",
     packages=find_packages(),

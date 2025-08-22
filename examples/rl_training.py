@@ -11,8 +11,8 @@ from pathlib import Path
 import torch
 from torch import nn
 
-from mano_dataset import MANOTrajectoryDataset
-from mano_dataset.rl_buffer import RLTrajectoryBuffer
+from hand_trajectory_loader import HandTrajectoryDataset
+from hand_trajectory_loader.rl_buffer import RLTrajectoryBuffer
 
 
 class SimplePolicy(nn.Module):
@@ -47,7 +47,7 @@ def simulate_rl_training(args):
         return
     
     # Initialize dataset
-    dataset = MANOTrajectoryDataset(
+    dataset = HandTrajectoryDataset(
         base_path=str(base_path),
         operators=args.operators.split(',') if args.operators else None,
         objects=args.objects.split(',') if args.objects else None,

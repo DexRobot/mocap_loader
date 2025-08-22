@@ -2,11 +2,11 @@ from typing import Optional, List, Dict, Any
 import random
 import torch
 from torch.utils.data import DataLoader, Subset
-from .dataset import MANOTrajectoryDataset
+from .dataset import HandTrajectoryDataset
 
 
 def create_dataloader(
-    dataset: MANOTrajectoryDataset,
+    dataset: HandTrajectoryDataset,
     batch_size: int = 32,
     num_workers: int = 4,
     shuffle: bool = True,
@@ -21,7 +21,7 @@ def create_dataloader(
     efficient parallel loading of trajectory data.
     
     Args:
-        dataset: MANOTrajectoryDataset instance
+        dataset: HandTrajectoryDataset instance
         batch_size: Number of trajectories per batch
         num_workers: Number of parallel data loading workers
         shuffle: Whether to shuffle data each epoch
@@ -50,7 +50,7 @@ def create_dataloader(
 
 
 def split_dataset(
-    dataset: MANOTrajectoryDataset,
+    dataset: HandTrajectoryDataset,
     train_ratio: float = 0.8,
     val_ratio: float = 0.1,
     test_ratio: float = 0.1,
@@ -59,7 +59,7 @@ def split_dataset(
     """Split dataset into train/val/test subsets.
     
     Args:
-        dataset: MANOTrajectoryDataset instance
+        dataset: HandTrajectoryDataset instance
         train_ratio: Fraction of data for training
         val_ratio: Fraction of data for validation
         test_ratio: Fraction of data for testing
@@ -98,13 +98,13 @@ def split_dataset(
 
 
 def create_manipulation_balanced_sampler(
-    dataset: MANOTrajectoryDataset,
+    dataset: HandTrajectoryDataset,
     samples_per_manipulation: int = 10,
 ) -> torch.utils.data.Sampler:
     """Create a sampler that balances samples across manipulation types.
     
     Args:
-        dataset: MANOTrajectoryDataset instance
+        dataset: HandTrajectoryDataset instance
         samples_per_manipulation: Number of samples per manipulation type per epoch
         
     Returns:
@@ -184,13 +184,13 @@ def collate_variable_length(batch: List[Dict[str, Any]]) -> Dict[str, Any]:
 
 
 def get_dataset_statistics(
-    dataset: MANOTrajectoryDataset,
+    dataset: HandTrajectoryDataset,
     compute_length_stats: bool = False
 ) -> Dict[str, Any]:
     """Compute statistics about the dataset.
     
     Args:
-        dataset: MANOTrajectoryDataset instance
+        dataset: HandTrajectoryDataset instance
         compute_length_stats: Whether to compute sequence length statistics.
             This requires loading all trajectories and can be slow for large datasets.
         
@@ -221,20 +221,10 @@ def get_dataset_statistics(
     
     # Optionally compute sequence length statistics (expensive - loads all data)
     if compute_length_stats:
-        try:
-            from tqdm import tqdm
-            sequence_lengths = []
-            
-            # Use progress bar to show loading progress
-            for idx in tqdm(range(len(dataset)), desc="Computing sequence statistics"):
-                sample = dataset[idx]
-                sequence_lengths.append(sample['sequence_length'])
-        except ImportError:
-            # Fallback if tqdm is not available
-            sequence_lengths = []
-            for idx in range(len(dataset)):
-                sample = dataset[idx]
-                sequence_lengths.append(sample['sequence_length'])
+        sequence_lengths = []
+        for idx in range(len(dataset)):
+            sample = dataset[idx]
+            sequence_lengths.append(sample['sequence_length'])
         
         # Compute sequence length statistics
         import numpy as np

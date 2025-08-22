@@ -61,7 +61,7 @@ base_path/
 ### Core API Design
 
 ```python
-class MANOTrajectoryDataset(torch.utils.data.Dataset):
+class HandTrajectoryDataset(torch.utils.data.Dataset):
     """PyTorch Dataset for MANO manipulation trajectories."""
     
     def __init__(
@@ -148,7 +148,7 @@ def _load_trajectory_cached(self, path: str) -> Dict:
 #### DataLoader Integration
 ```python
 def create_dataloader(
-    dataset: MANOTrajectoryDataset,
+    dataset: HandTrajectoryDataset,
     batch_size: int = 32,
     num_workers: int = 4,
     shuffle: bool = True,
@@ -217,7 +217,7 @@ mano_mocap_dataset/
 ### Performance Tests
 ```python
 def benchmark_loading():
-    dataset = MANOTrajectoryDataset(base_path)
+    dataset = HandTrajectoryDataset(base_path)
     loader = create_dataloader(dataset, num_workers=4)
     
     start = time.time()
@@ -255,8 +255,8 @@ loader = BatchMocapDataLoader(
 data = loader.load_trajectory(loader.get_random_trajectory_path())
 
 # New implementation
-from mano_dataset import MANOTrajectoryDataset, create_dataloader
-dataset = MANOTrajectoryDataset(
+from hand_trajectory_loader import HandTrajectoryDataset, create_dataloader
+dataset = HandTrajectoryDataset(
     base_path="/data",
     collectors=["s02"],
     object_types=["cube2"],
@@ -329,7 +329,7 @@ class BatchMocapDataLoader:
     def manage_cache()
 
 # Fixed - single responsibility
-class MANOTrajectoryDataset:
+class HandTrajectoryDataset:
     def __getitem__()  # Only responsible for data access
 ```
 

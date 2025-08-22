@@ -27,7 +27,7 @@ The raw data contains `useful_data_start_frame` and `terminal_frame` markers tha
 Add an option to load only the active data range and reduce default sequence length:
 
 ```python
-class MANOTrajectoryDataset(Dataset):
+class HandTrajectoryDataset(Dataset):
     def __init__(
         self,
         base_path: str,
@@ -155,28 +155,28 @@ def __getitem__(self, idx: int):
 
 ```python
 # Default: Load only active data with 1024 max length
-dataset = MANOTrajectoryDataset(
+dataset = HandTrajectoryDataset(
     base_path="/data",
     # max_sequence_length=1024 (new default)
     # load_active_only=True (default)
 )
 
 # Legacy mode: Full trajectory with 2048 max length
-dataset = MANOTrajectoryDataset(
+dataset = HandTrajectoryDataset(
     base_path="/data",
     max_sequence_length=2048,
     load_active_only=False
 )
 
 # Custom: Active data with larger padding
-dataset = MANOTrajectoryDataset(
+dataset = HandTrajectoryDataset(
     base_path="/data",
     load_active_only=True,
     active_padding=30  # Include 30 frames before/after
 )
 
 # Memory-optimized: Minimal active data
-dataset = MANOTrajectoryDataset(
+dataset = HandTrajectoryDataset(
     base_path="/data",
     max_sequence_length=512,
     load_active_only=True,
@@ -204,14 +204,14 @@ dataset = MANOTrajectoryDataset(
 ```python
 def test_active_data_loading():
     # Test with active loading enabled
-    dataset_active = MANOTrajectoryDataset(
+    dataset_active = HandTrajectoryDataset(
         base_path="/data",
         load_active_only=True,
         active_padding=10
     )
     
     # Test with active loading disabled
-    dataset_full = MANOTrajectoryDataset(
+    dataset_full = HandTrajectoryDataset(
         base_path="/data",
         load_active_only=False
     )
@@ -239,7 +239,7 @@ def test_memory_usage():
     
     # Measure memory with full loading
     tracemalloc.start()
-    dataset_full = MANOTrajectoryDataset(
+    dataset_full = HandTrajectoryDataset(
         base_path="/data",
         load_active_only=False,
         max_sequence_length=2048
@@ -251,7 +251,7 @@ def test_memory_usage():
     
     # Measure memory with active loading
     tracemalloc.start()
-    dataset_active = MANOTrajectoryDataset(
+    dataset_active = HandTrajectoryDataset(
         base_path="/data",
         load_active_only=True,
         max_sequence_length=1024

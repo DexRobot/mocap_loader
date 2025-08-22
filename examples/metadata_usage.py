@@ -5,7 +5,7 @@ import torch.nn as nn
 from torch.utils.data import DataLoader
 from pathlib import Path
 
-from mano_dataset import MANOTrajectoryDataset
+from hand_trajectory_loader import HandTrajectoryDataset
 
 
 class ConditionalPolicy(nn.Module):
@@ -95,7 +95,7 @@ def main():
                         
                         np.save(traj_dir / f'{obj}_{manip}_001_mano.npy', test_data)
             
-            dataset = MANOTrajectoryDataset(
+            dataset = HandTrajectoryDataset(
                 base_path=str(base),
                 max_sequence_length=128,
                 verbose=True

@@ -5,8 +5,8 @@ import time
 import argparse
 from pathlib import Path
 
-from mano_dataset import MANOTrajectoryDataset
-from mano_dataset.utils import get_dataset_statistics
+from hand_trajectory_loader import HandTrajectoryDataset
+from hand_trajectory_loader.utils import get_dataset_statistics
 
 
 def test_performance(data_path: str, compute_length_stats: bool):
@@ -19,7 +19,7 @@ def test_performance(data_path: str, compute_length_stats: bool):
     # Load dataset
     print("\nLoading dataset...")
     start = time.time()
-    dataset = MANOTrajectoryDataset(
+    dataset = HandTrajectoryDataset(
         base_path=data_path,
         operators=["s02"],
         objects=["cube2"],

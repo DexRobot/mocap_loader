@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Performance benchmark for MANOTrajectoryDataset."""
+"""Performance benchmark for HandTrajectoryDataset."""
 
 import time
 import argparse
@@ -9,7 +9,7 @@ from pathlib import Path
 import tempfile
 import shutil
 
-from mano_dataset import MANOTrajectoryDataset, create_dataloader
+from hand_trajectory_loader import HandTrajectoryDataset, create_dataloader
 
 
 def create_benchmark_dataset(base_path: Path, num_trajectories: int = 100):
@@ -69,7 +69,7 @@ def benchmark_dataset_creation(base_path: str, num_trajectories: int, is_real_da
         })
     
     start = time.time()
-    dataset = MANOTrajectoryDataset(
+    dataset = HandTrajectoryDataset(
         base_path=base_path,
         **kwargs,
     )
@@ -82,7 +82,7 @@ def benchmark_dataset_creation(base_path: str, num_trajectories: int, is_real_da
     return dataset
 
 
-def benchmark_single_access(dataset: MANOTrajectoryDataset):
+def benchmark_single_access(dataset: HandTrajectoryDataset):
     """Benchmark single trajectory access."""
     print("\n=== Single Access Benchmark ===")
     
@@ -111,7 +111,7 @@ def benchmark_single_access(dataset: MANOTrajectoryDataset):
     print(f"Throughput: {len(indices)/random_time:.1f} trajectories/second")
 
 
-def benchmark_dataloader(dataset: MANOTrajectoryDataset):
+def benchmark_dataloader(dataset: HandTrajectoryDataset):
     """Benchmark DataLoader performance."""
     print("\n=== DataLoader Benchmark ===")
     
@@ -170,7 +170,7 @@ def benchmark_dataloader(dataset: MANOTrajectoryDataset):
     return results
 
 
-def benchmark_memory_usage(dataset: MANOTrajectoryDataset):
+def benchmark_memory_usage(dataset: HandTrajectoryDataset):
     """Benchmark memory usage."""
     print("\n=== Memory Usage Benchmark ===")
     
@@ -214,7 +214,7 @@ def benchmark_transforms():
     """Benchmark transform operations."""
     print("\n=== Transforms Benchmark ===")
     
-    from mano_dataset.transforms import (
+    from hand_trajectory_loader.transforms import (
         axis_angle_to_quaternion,
         mano_pose_to_joint_angles,
         axis_angle_to_euler_vectorized,
@@ -248,7 +248,7 @@ def benchmark_transforms():
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Benchmark MANOTrajectoryDataset")
+    parser = argparse.ArgumentParser(description="Benchmark HandTrajectoryDataset")
     parser.add_argument(
         "--data-path",
         type=str,
@@ -270,7 +270,7 @@ def main():
     
     args = parser.parse_args()
     
-    print("MANOTrajectoryDataset Performance Benchmark")
+    print("HandTrajectoryDataset Performance Benchmark")
     print("=" * 50)
     print(f"Device: {args.device}")
     print(f"PyTorch version: {torch.__version__}")
@@ -308,7 +308,7 @@ def main():
                 "operators": ["s02"],
                 "objects": ["cube2", "cylinder1"],
             })
-        dataset_fixed = MANOTrajectoryDataset(**kwargs)
+        dataset_fixed = HandTrajectoryDataset(**kwargs)
         
         benchmark_single_access(dataset_fixed)
         benchmark_dataloader(dataset_fixed)

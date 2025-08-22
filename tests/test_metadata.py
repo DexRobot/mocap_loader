@@ -4,7 +4,7 @@ import pytest
 import torch
 from pathlib import Path
 
-from mano_dataset import MANOTrajectoryDataset, RLTrajectoryBuffer
+from hand_trajectory_loader import HandTrajectoryDataset, RLTrajectoryBuffer
 
 
 class TestMetadataTensors:
@@ -18,7 +18,7 @@ class TestMetadataTensors:
         if not base_path.exists():
             pytest.skip(f"Test data not found at {base_path}")
         
-        return MANOTrajectoryDataset(
+        return HandTrajectoryDataset(
             base_path=str(base_path),
             operators=["s01"],  # Just one operator for testing
             objects=["cube2"],  # Just one object for testing
@@ -156,7 +156,7 @@ class TestRLBufferMetadata:
         if not base_path.exists():
             pytest.skip(f"Test data not found at {base_path}")
         
-        dataset = MANOTrajectoryDataset(
+        dataset = HandTrajectoryDataset(
             base_path=str(base_path),
             operators=["s01"],
             objects=["cube2"],

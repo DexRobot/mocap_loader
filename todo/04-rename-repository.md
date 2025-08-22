@@ -23,7 +23,7 @@
 2. **Update imports** in all files:
    ```python
    # Old
-   from mano_dataset import MANOTrajectoryDataset
+   from hand_trajectory_loader import HandTrajectoryDataset
    
    # New  
    from hand_trajectory_loader import HandTrajectoryDataset
@@ -31,7 +31,7 @@
 
 3. **Rename main class**:
    ```python
-   MANOTrajectoryDataset → HandTrajectoryDataset
+   HandTrajectoryDataset → HandTrajectoryDataset
    ```
 
 4. **Update setup.py**:
@@ -43,7 +43,7 @@
    ```bash
    # Fix all imports
    find . -type f -name "*.py" -exec sed -i 's/mano_dataset/hand_trajectory_loader/g' {} +
-   find . -type f -name "*.py" -exec sed -i 's/MANOTrajectoryDataset/HandTrajectoryDataset/g' {} +
+   find . -type f -name "*.py" -exec sed -i 's/HandTrajectoryDataset/HandTrajectoryDataset/g' {} +
    ```
 
 6. **Run tests** to make sure nothing broke
