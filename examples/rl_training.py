@@ -77,16 +77,33 @@ def simulate_rl_training(args):
     print("Starting training loop...")
     print("-" * 50)
     
+    # Get initial metadata for logging purposes
+    metadata = buffer.get_current_metadata()
+    print(f"Initial batch metadata - unique operators: {torch.unique(metadata['operator_id']).tolist()}")
+    print(f"Initial batch metadata - unique objects: {torch.unique(metadata['object_id']).tolist()}")
+    
     # Simulated training loop
     for step in range(args.num_steps):
         step_start = time.time()
         
-        # Get current observations (pure GPU operation)
+        # Get current observations (pure GPU operation, no metadata for efficiency)
         obs, dones = buffer.step(auto_reset=True)
         
         # Count resets
         num_resets = dones.sum().item()
         total_resets += num_resets
+        
+        # Access metadata only when needed (e.g., after resets for logging)
+        if num_resets > 0 and step % 100 == 0:
+            # Get metadata for environments that just reset
+            metadata = buffer.get_current_metadata()
+            done_envs = torch.where(dones)[0]
+            if len(done_envs) > 0:
+                # Log metadata for first reset environment as example
+                env_idx = done_envs[0].item()
+                print(f"  Reset env {env_idx}: operator={metadata['operator_id'][env_idx].item()}, "
+                      f"object={metadata['object_id'][env_idx].item()}, "
+                      f"traj_len={metadata['trajectory_length'][env_idx].item()}")
         
         # Get hand pose for policy input
         hand_pose = obs['hand_pose']  # [num_envs, hand_pose_dim]

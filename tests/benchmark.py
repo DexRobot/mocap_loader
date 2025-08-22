@@ -299,7 +299,7 @@ def main():
         # Always use CPU for dataset, let DataLoader handle GPU transfer
         kwargs = {
             "base_path": str(base_path),
-            "sequence_length": 150,
+            "max_sequence_length": 150,
             "device": "cpu",  # Always CPU for pin_memory to work
             "cache_size": 50,
         }

@@ -227,10 +227,14 @@ class RLTrajectoryBuffer:
         self.trajectory_lengths[env_ids] = batch_lengths.to(self.device)
         self.current_timesteps[env_ids] = 0
     
-    def get_current_observations(self) -> Dict[str, Tensor]:
+    def get_current_observations(self, include_metadata: bool = False) -> Dict[str, Tensor]:
         """Get current timestep observations for all environments.
         
         This uses efficient GPU indexing with no CPU-GPU transfer.
+        
+        Args:
+            include_metadata: If True, include metadata fields in the observations.
+                Default is False for efficiency in tight training loops.
         
         Returns:
             Dictionary containing current observations for all environments:
@@ -240,6 +244,12 @@ class RLTrajectoryBuffer:
             - hand_rot: [N, 3] Global rotation
             - object_pose: [N, 7] Object pose (position + quaternion)
             - attention_mask: [N] Binary mask for valid data
+            
+            If include_metadata is True, also includes:
+            - metadata_operator_id: [N] Operator IDs
+            - metadata_object_id: [N] Object IDs
+            - metadata_manipulation_id: [N] Manipulation type IDs
+            - metadata_trajectory_length: [N] Original trajectory lengths
         """
         # Create gather indices
         env_indices = torch.arange(self.num_envs, device=self.device)
@@ -249,19 +259,48 @@ class RLTrajectoryBuffer:
         current_obs = {}
         for field_name in self.field_configs.keys():
             if field_name.startswith('metadata_'):
-                # Metadata fields are 1D, only indexed by environment
-                current_obs[field_name] = self.buffers[field_name][env_indices]
+                # Only include metadata if requested
+                if include_metadata:
+                    # Metadata fields are 1D, only indexed by environment
+                    current_obs[field_name] = self.buffers[field_name][env_indices]
             else:
                 # Trajectory fields are indexed by both environment and time
                 current_obs[field_name] = self.buffers[field_name][env_indices, time_indices]
         
         return current_obs
     
-    def get_observations_at_timestep(self, timestep: int) -> Dict[str, Tensor]:
+    def get_current_metadata(self) -> Dict[str, Tensor]:
+        """Get metadata for all environments.
+        
+        This provides efficient access to trajectory metadata without including
+        time-varying observation data. Useful after resets or for logging.
+        
+        Returns:
+            Dictionary containing metadata for all environments:
+            - operator_id: [N] Operator IDs for current trajectories
+            - object_id: [N] Object IDs for current trajectories
+            - manipulation_id: [N] Manipulation type IDs
+            - trajectory_length: [N] Original trajectory lengths
+        """
+        metadata = {}
+        env_indices = torch.arange(self.num_envs, device=self.device)
+        
+        # Only return metadata fields (without 'metadata_' prefix for cleaner API)
+        for field_name in self.field_configs.keys():
+            if field_name.startswith('metadata_'):
+                # Remove 'metadata_' prefix for cleaner return keys
+                clean_name = field_name.replace('metadata_', '')
+                metadata[clean_name] = self.buffers[field_name][env_indices]
+        
+        return metadata
+    
+    def get_observations_at_timestep(self, timestep: int, include_metadata: bool = False) -> Dict[str, Tensor]:
         """Get observations at a specific timestep for all environments.
         
         Args:
             timestep: The timestep index to retrieve
+            include_metadata: If True, include metadata fields in the observations.
+                Default is False for consistency with step() method.
             
         Returns:
             Dictionary containing observations at the specified timestep
@@ -277,8 +316,10 @@ class RLTrajectoryBuffer:
         result = {}
         for field_name in self.field_configs.keys():
             if field_name.startswith('metadata_'):
-                # Metadata fields are 1D, only indexed by environment
-                result[field_name] = self.buffers[field_name][env_indices]
+                # Only include metadata if requested
+                if include_metadata:
+                    # Metadata fields are 1D, only indexed by environment
+                    result[field_name] = self.buffers[field_name][env_indices]
             else:
                 # Trajectory fields are indexed by both environment and time
                 result[field_name] = self.buffers[field_name][env_indices, clamped_timesteps]
@@ -294,11 +335,15 @@ class RLTrajectoryBuffer:
         
         Returns:
             Tuple of:
-            - Current observations dictionary
+            - Current observations dictionary (without metadata for efficiency)
             - Done mask indicating which environments finished their trajectories
+        
+        Note:
+            Metadata is not included in observations for efficiency. Use 
+            get_current_metadata() to access metadata when needed (e.g., after resets).
         """
-        # Get current observations before stepping
-        obs = self.get_current_observations()
+        # Get current observations before stepping (without metadata for efficiency)
+        obs = self.get_current_observations(include_metadata=False)
         
         # Advance timesteps
         self.current_timesteps += 1
@@ -322,7 +367,8 @@ class RLTrajectoryBuffer:
     def get_trajectory_window(
         self, 
         window_size: int, 
-        centered: bool = False
+        centered: bool = False,
+        include_metadata: bool = False
     ) -> Dict[str, Tensor]:
         """Get a window of observations around current timesteps.
         
@@ -333,12 +379,17 @@ class RLTrajectoryBuffer:
             window_size: Size of the observation window
             centered: If True, window is centered on current timestep.
                 If False, window includes past observations only.
+            include_metadata: If True, include metadata fields in the observations.
+                Default is False for consistency with step() method.
         
         Returns:
             Dictionary with windowed observations:
             - Each value has shape [N, window_size, ...] 
             - Padded with zeros where data is unavailable
             - attention_mask indicates valid vs padded data
+            
+            If include_metadata is True, also includes metadata fields
+            (shape [N] since metadata doesn't vary with time).
         """
         # Calculate window offsets
         if centered:
@@ -367,10 +418,12 @@ class RLTrajectoryBuffer:
             dtype = config['dtype']
             
             if field_name.startswith('metadata_'):
-                # Metadata fields are 1D (no window dimension)
-                window_data[field_name] = torch.zeros(
-                    (self.num_envs,), device=self.device, dtype=dtype
-                )
+                # Only include metadata if requested
+                if include_metadata:
+                    # Metadata fields are 1D (no window dimension)
+                    window_data[field_name] = torch.zeros(
+                        (self.num_envs,), device=self.device, dtype=dtype
+                    )
             elif dims is None and field_name == 'attention_mask':
                 # 2D tensor for attention mask
                 window_data[field_name] = torch.zeros(
@@ -402,8 +455,10 @@ class RLTrajectoryBuffer:
                 # Copy data for all fields
                 for field_name in self.field_configs.keys():
                     if field_name.startswith('metadata_'):
-                        # Metadata fields are constant per environment, just copy the value
-                        window_data[field_name][env_idx] = self.buffers[field_name][env_idx]
+                        # Only include metadata if requested
+                        if include_metadata:
+                            # Metadata fields are constant per environment, just copy the value
+                            window_data[field_name][env_idx] = self.buffers[field_name][env_idx]
                     else:
                         # Trajectory fields need windowing
                         window_data[field_name][env_idx, out_start:out_end] = \

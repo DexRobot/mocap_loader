@@ -181,13 +181,12 @@ class TestRLTrajectoryBuffer:
     
     def test_get_current_observations(self, rl_buffer):
         """Test getting current observations."""
+        # Test without metadata (default behavior)
         obs = rl_buffer.get_current_observations()
         
-        # Check returned keys - now includes metadata fields
+        # Check returned keys - should NOT include metadata by default
         expected_keys = {'hand_pose', 'hand_shape', 'hand_trans', 
-                        'hand_rot', 'object_pose', 'attention_mask',
-                        'metadata_operator_id', 'metadata_object_id',
-                        'metadata_manipulation_id', 'metadata_trajectory_length'}
+                        'hand_rot', 'object_pose', 'attention_mask'}
         assert set(obs.keys()) == expected_keys
         
         # Check shapes
@@ -199,11 +198,19 @@ class TestRLTrajectoryBuffer:
         assert obs['object_pose'].shape == (num_envs, 7)
         assert obs['attention_mask'].shape == (num_envs,)
         
+        # Test with metadata explicitly requested
+        obs_with_meta = rl_buffer.get_current_observations(include_metadata=True)
+        expected_keys_with_meta = expected_keys | {
+            'metadata_operator_id', 'metadata_object_id',
+            'metadata_manipulation_id', 'metadata_trajectory_length'
+        }
+        assert set(obs_with_meta.keys()) == expected_keys_with_meta
+        
         # Check metadata shapes
-        assert obs['metadata_operator_id'].shape == (num_envs,)
-        assert obs['metadata_object_id'].shape == (num_envs,)
-        assert obs['metadata_manipulation_id'].shape == (num_envs,)
-        assert obs['metadata_trajectory_length'].shape == (num_envs,)
+        assert obs_with_meta['metadata_operator_id'].shape == (num_envs,)
+        assert obs_with_meta['metadata_object_id'].shape == (num_envs,)
+        assert obs_with_meta['metadata_manipulation_id'].shape == (num_envs,)
+        assert obs_with_meta['metadata_trajectory_length'].shape == (num_envs,)
         
         # Check that observations are from timestep 0
         for env_idx in range(num_envs):
@@ -211,6 +218,24 @@ class TestRLTrajectoryBuffer:
                 obs['hand_pose'][env_idx],
                 rl_buffer.buffers['hand_pose'][env_idx, 0]
             )
+    
+    def test_get_current_metadata(self, rl_buffer):
+        """Test the dedicated metadata access method."""
+        metadata = rl_buffer.get_current_metadata()
+        
+        # Check returned keys (without 'metadata_' prefix for cleaner API)
+        expected_keys = {'operator_id', 'object_id', 'manipulation_id', 'trajectory_length'}
+        assert set(metadata.keys()) == expected_keys
+        
+        # Check shapes
+        num_envs = rl_buffer.num_envs
+        assert metadata['operator_id'].shape == (num_envs,)
+        assert metadata['object_id'].shape == (num_envs,)
+        assert metadata['manipulation_id'].shape == (num_envs,)
+        assert metadata['trajectory_length'].shape == (num_envs,)
+        
+        # Check values are valid
+        assert torch.all(metadata['trajectory_length'] > 0)
     
     def test_step_without_reset(self, rl_buffer):
         """Test stepping through trajectories."""
@@ -304,7 +329,7 @@ class TestRLTrajectoryBuffer:
         for _ in range(50):
             rl_buffer.step(auto_reset=False)
         
-        # Test past window
+        # Test past window without metadata (default)
         window_size = 10
         window = rl_buffer.get_trajectory_window(
             window_size=window_size,
@@ -313,14 +338,20 @@ class TestRLTrajectoryBuffer:
         
         assert window['hand_pose'].shape == (rl_buffer.num_envs, window_size, 45)
         assert window['attention_mask'].shape == (rl_buffer.num_envs, window_size)
+        # Metadata should not be included by default
+        assert 'metadata_operator_id' not in window
         
-        # Test centered window
+        # Test centered window with metadata
         centered_window = rl_buffer.get_trajectory_window(
             window_size=11,
-            centered=True
+            centered=True,
+            include_metadata=True
         )
         
         assert centered_window['hand_pose'].shape == (rl_buffer.num_envs, 11, 45)
+        # Check metadata is included and has correct shape (1D, not windowed)
+        assert 'metadata_operator_id' in centered_window
+        assert centered_window['metadata_operator_id'].shape == (rl_buffer.num_envs,)
     
     def test_get_stats(self, rl_buffer):
         """Test getting buffer statistics."""
