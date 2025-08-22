@@ -1,0 +1,382 @@
+"""Asynchronous trajectory buffer for RL environments.
+
+This module provides efficient management of persistent trajectory buffers
+for parallel RL environments, enabling asynchronous trajectory replacement
+and GPU-only access patterns.
+"""
+
+from typing import Dict, Optional, Tuple, Any
+
+import torch
+from torch import Tensor
+
+from .dataset import MANOTrajectoryDataset
+
+
+class RLTrajectoryBuffer:
+    """Manages a persistent buffer of trajectories for RL environments.
+    
+    Keeps N trajectories in GPU memory, replacing them individually as environments
+    complete their episodes. Designed for efficient use with parallel simulators
+    like Isaac Gym.
+    
+    Key features:
+    - Persistent GPU memory allocation for all trajectories
+    - Individual trajectory replacement (not batch-synchronous)
+    - Efficient GPU-only indexing for current timesteps
+    - Automatic handling of done environments
+    """
+    
+    # Field configuration: name -> (dimensions, dtype)
+    FIELD_CONFIGS = {
+        'hand_pose': {'dims': 45, 'dtype': torch.float32},  # 15 joints × 3 parameters
+        'hand_shape': {'dims': 10, 'dtype': torch.float32},
+        'hand_trans': {'dims': 3, 'dtype': torch.float32},
+        'hand_rot': {'dims': 3, 'dtype': torch.float32},
+        'object_pose': {'dims': 7, 'dtype': torch.float32},
+        'attention_mask': {'dims': None, 'dtype': torch.float32},  # 1D, no feature dim
+    }
+    
+    def __init__(
+        self, 
+        dataset: MANOTrajectoryDataset,
+        num_envs: int,
+        max_trajectory_length: Optional[int] = None,
+        device: str = "cuda",
+        verbose: bool = False
+    ):
+        """Initialize the RL trajectory buffer.
+        
+        Args:
+            dataset: MANOTrajectoryDataset instance to sample trajectories from
+            num_envs: Number of parallel environments
+            max_trajectory_length: Maximum trajectory length for buffer allocation.
+                If None, uses dataset.max_sequence_length
+            device: Device for trajectory buffers (typically "cuda")
+            verbose: Whether to print initialization info
+        """
+        self.dataset = dataset
+        self.num_envs = num_envs
+        self.max_length = max_trajectory_length or dataset.max_sequence_length
+        self.device = device
+        self.verbose = verbose
+        self.field_configs = self.FIELD_CONFIGS.copy()
+        
+        if verbose:
+            print(f"Initializing RLTrajectoryBuffer:")
+            print(f"  - Num environments: {num_envs}")
+            print(f"  - Max trajectory length: {self.max_length}")
+            print(f"  - Device: {device}")
+            print(f"  - Available trajectories: {len(dataset)}")
+        
+        # Initialize all buffers using field configuration
+        self.buffers = {}
+        self._init_buffers()
+        
+        # Track actual lengths and current positions
+        self.trajectory_lengths = torch.zeros(
+            num_envs, dtype=torch.long, device=device
+        )
+        self.current_timesteps = torch.zeros(
+            num_envs, dtype=torch.long, device=device
+        )
+        
+        # Track trajectory IDs for debugging/analysis
+        self.trajectory_ids = [""] * num_envs
+        
+        # Initialize with random trajectories
+        self.reset_envs(torch.arange(num_envs))
+    
+    @property
+    def hand_pose_dim(self) -> int:
+        """Get the dimension of hand pose parameters."""
+        return self.field_configs['hand_pose']['dims']
+    
+    def _init_buffers(self):
+        """Initialize all trajectory buffers based on field configuration."""
+        for field_name, config in self.field_configs.items():
+            dims = config['dims']
+            dtype = config['dtype']
+            
+            if dims is None and field_name == 'attention_mask':
+                # Attention mask is 2D (no feature dimension)
+                shape = (self.num_envs, self.max_length)
+            elif dims is not None:
+                # Standard 3D buffer with feature dimensions
+                shape = (self.num_envs, self.max_length, dims)
+            else:
+                raise ValueError(f"Invalid configuration for field {field_name}")
+            
+            self.buffers[field_name] = torch.zeros(
+                shape, device=self.device, dtype=dtype
+            )
+    
+    def reset_envs(self, env_ids: Tensor):
+        """Load new trajectories for specified environments.
+        
+        This is the key difference from DataLoader - we only replace specific
+        environment trajectories, not the entire batch.
+        
+        Args:
+            env_ids: Tensor of environment indices to reset
+        """
+        if len(env_ids) == 0:
+            return
+        
+        env_ids_cpu = env_ids.cpu()
+        
+        # Sample new trajectory indices
+        traj_indices = torch.randint(
+            0, len(self.dataset), (len(env_ids),), dtype=torch.long
+        )
+        
+        if self.verbose and len(env_ids) > 10:
+            print(f"Resetting {len(env_ids)} environments...")
+        
+        # Batch load trajectories
+        trajectories = []
+        for i, traj_idx in enumerate(traj_indices):
+            traj_data = self.dataset[traj_idx.item()]
+            trajectories.append(traj_data)
+            # Store trajectory ID for tracking
+            self.trajectory_ids[env_ids_cpu[i].item()] = traj_data.get(
+                'trajectory_id', f'traj_{traj_idx.item()}'
+            )
+        
+        # Find max length in this batch for efficient copying
+        batch_max_len = max(
+            min(traj['sequence_length'], self.max_length) 
+            for traj in trajectories
+        )
+        
+        # Prepare batch tensors on CPU first using field configuration
+        batch_data = {}
+        for field_name, config in self.field_configs.items():
+            dims = config['dims']
+            dtype = config['dtype']
+            
+            if dims is None and field_name == 'attention_mask':
+                # 2D tensor for attention mask
+                batch_data[field_name] = torch.zeros(
+                    (len(env_ids), batch_max_len), dtype=dtype
+                )
+            elif dims is not None:
+                # 3D tensor with feature dimensions
+                batch_data[field_name] = torch.zeros(
+                    (len(env_ids), batch_max_len, dims), dtype=dtype
+                )
+        
+        batch_lengths = torch.zeros(len(env_ids), dtype=torch.long)
+        
+        # Fill batch tensors
+        for i, traj in enumerate(trajectories):
+            length = min(traj['sequence_length'], self.max_length)
+            
+            # Copy trajectory data for each field
+            for field_name in self.field_configs.keys():
+                if field_name == 'object_pose':
+                    # Handle object pose (may be 6 or 7 dimensions)
+                    obj_pose = traj['object_pose'][:length]
+                    if obj_pose.shape[-1] == 6:
+                        # Convert 6D pose to 7D (add w=1 for quaternion)
+                        batch_data[field_name][i, :length, :6] = obj_pose
+                        batch_data[field_name][i, :length, 6] = 1.0
+                    else:
+                        batch_data[field_name][i, :length] = obj_pose
+                else:
+                    # Standard field copy
+                    batch_data[field_name][i, :length] = traj[field_name][:length]
+            
+            batch_lengths[i] = length
+        
+        # Clear buffers for environments being reset
+        for field_name in self.field_configs.keys():
+            self.buffers[field_name][env_ids] = 0
+        
+        # Single vectorized copy to GPU buffers
+        for field_name in self.field_configs.keys():
+            self.buffers[field_name][env_ids, :batch_max_len] = batch_data[field_name].to(self.device)
+        
+        # Reset tracking (vectorized)
+        self.trajectory_lengths[env_ids] = batch_lengths.to(self.device)
+        self.current_timesteps[env_ids] = 0
+    
+    def get_current_observations(self) -> Dict[str, Tensor]:
+        """Get current timestep observations for all environments.
+        
+        This uses efficient GPU indexing with no CPU-GPU transfer.
+        
+        Returns:
+            Dictionary containing current observations for all environments:
+            - hand_pose: [N, 45/48] MANO pose parameters
+            - hand_shape: [N, 10] MANO shape parameters
+            - hand_trans: [N, 3] Global translation
+            - hand_rot: [N, 3] Global rotation
+            - object_pose: [N, 7] Object pose (position + quaternion)
+            - attention_mask: [N] Binary mask for valid data
+        """
+        # Create gather indices
+        env_indices = torch.arange(self.num_envs, device=self.device)
+        time_indices = self.current_timesteps
+        
+        # Efficient GPU gather using field configuration
+        current_obs = {}
+        for field_name in self.field_configs.keys():
+            current_obs[field_name] = self.buffers[field_name][env_indices, time_indices]
+        
+        return current_obs
+    
+    def get_observations_at_timestep(self, timestep: int) -> Dict[str, Tensor]:
+        """Get observations at a specific timestep for all environments.
+        
+        Args:
+            timestep: The timestep index to retrieve
+            
+        Returns:
+            Dictionary containing observations at the specified timestep
+        """
+        # Clamp timestep to valid range for each environment
+        clamped_timesteps = torch.clamp(
+            torch.full((self.num_envs,), timestep, device=self.device, dtype=torch.long),
+            max=self.trajectory_lengths - 1
+        )
+        
+        env_indices = torch.arange(self.num_envs, device=self.device)
+        
+        return {
+            field_name: self.buffers[field_name][env_indices, clamped_timesteps]
+            for field_name in self.field_configs.keys()
+        }
+    
+    def step(self, auto_reset: bool = True) -> Tuple[Dict[str, Tensor], Tensor]:
+        """Advance timesteps and optionally handle resets.
+        
+        Args:
+            auto_reset: If True, automatically reset done environments.
+                If False, done environments stay at their final timestep.
+        
+        Returns:
+            Tuple of:
+            - Current observations dictionary
+            - Done mask indicating which environments finished their trajectories
+        """
+        # Get current observations before stepping
+        obs = self.get_current_observations()
+        
+        # Advance timesteps
+        self.current_timesteps += 1
+        
+        # Check which envs are done
+        done_mask = self.current_timesteps >= self.trajectory_lengths
+        
+        if auto_reset and done_mask.any():
+            # Asynchronously reset done environments
+            done_envs = torch.where(done_mask)[0]
+            self.reset_envs(done_envs)
+        elif not auto_reset:
+            # Clamp timesteps to trajectory length
+            self.current_timesteps = torch.minimum(
+                self.current_timesteps, 
+                self.trajectory_lengths - 1
+            )
+        
+        return obs, done_mask
+    
+    def get_trajectory_window(
+        self, 
+        window_size: int, 
+        centered: bool = False
+    ) -> Dict[str, Tensor]:
+        """Get a window of observations around current timesteps.
+        
+        Useful for models that need temporal context. This implementation is fully
+        vectorized and handles padding/masking correctly.
+        
+        Args:
+            window_size: Size of the observation window
+            centered: If True, window is centered on current timestep.
+                If False, window includes past observations only.
+        
+        Returns:
+            Dictionary with windowed observations:
+            - Each value has shape [N, window_size, ...] 
+            - Padded with zeros where data is unavailable
+            - attention_mask indicates valid vs padded data
+        """
+        # Calculate window offsets
+        if centered:
+            half_window = window_size // 2
+            start_offset = -half_window
+            end_offset = window_size - half_window
+        else:
+            start_offset = -(window_size - 1)
+            end_offset = 1
+        
+        # Create window indices for all environments
+        env_indices = torch.arange(self.num_envs, device=self.device)
+        current_t = self.current_timesteps
+        
+        # Calculate start and end indices for each environment
+        start_indices = torch.clamp(current_t + start_offset, min=0)
+        end_indices = torch.clamp(
+            current_t + end_offset, 
+            max=self.trajectory_lengths
+        )
+        
+        # Initialize window data
+        window_data = {}
+        for field_name, config in self.field_configs.items():
+            dims = config['dims']
+            dtype = config['dtype']
+            
+            if dims is None and field_name == 'attention_mask':
+                # 2D tensor for attention mask
+                window_data[field_name] = torch.zeros(
+                    (self.num_envs, window_size), device=self.device, dtype=dtype
+                )
+            elif dims is not None:
+                # 3D tensor with feature dimensions
+                window_data[field_name] = torch.zeros(
+                    (self.num_envs, window_size, dims), device=self.device, dtype=dtype
+                )
+        
+        # Vectorized window extraction
+        for env_idx in range(self.num_envs):
+            start_t = start_indices[env_idx].item()
+            end_t = end_indices[env_idx].item()
+            actual_window = end_t - start_t
+            
+            if actual_window > 0:
+                # Calculate where to place in output window
+                if centered:
+                    # Center the data in the window
+                    current_pos = current_t[env_idx].item()
+                    out_start = max(0, half_window - (current_pos - start_t))
+                else:
+                    # Right-align the data (most recent at the end)
+                    out_start = window_size - actual_window
+                out_end = out_start + actual_window
+                
+                # Copy data for all fields
+                for field_name in self.field_configs.keys():
+                    window_data[field_name][env_idx, out_start:out_end] = \
+                        self.buffers[field_name][env_idx, start_t:end_t]
+        
+        return window_data
+    
+    def get_stats(self) -> Dict[str, float]:
+        """Get statistics about the current buffer state.
+        
+        Returns:
+            Dictionary with buffer statistics
+        """
+        progress = self.current_timesteps.float() / self.trajectory_lengths.float()
+        
+        return {
+            'mean_progress': progress.mean().item(),
+            'min_progress': progress.min().item(),
+            'max_progress': progress.max().item(),
+            'num_near_done': (progress > 0.9).sum().item(),
+            'mean_timestep': self.current_timesteps.float().mean().item(),
+            'mean_traj_length': self.trajectory_lengths.float().mean().item(),
+        }

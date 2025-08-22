@@ -25,7 +25,7 @@ class MANOTrajectoryDataset(Dataset):
         max_sequence_length: int = 2048,
         include_suffix_files: bool = True,
         device: str = "cpu",
-        cache_size: int = 100,
+        cache_size: int = 8192,
         verbose: bool = True,
     ):
         """Initialize MANO trajectory dataset.
@@ -39,7 +39,7 @@ class MANOTrajectoryDataset(Dataset):
                 truncated or padded to this length. Default: 2048 (covers ~99% of data)
             include_suffix_files: Whether to include files with letter suffixes
             device: PyTorch device for tensors
-            cache_size: Maximum number of trajectories to cache in memory
+            cache_size: Maximum number of trajectories to cache in memory (default: 8192, ~71GB RAM for full dataset)
             verbose: Whether to print detailed information during initialization
         """
         self.base_path = Path(base_path)
