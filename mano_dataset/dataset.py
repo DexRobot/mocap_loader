@@ -197,6 +197,8 @@ class MANOTrajectoryDataset(Dataset):
         self.manipulation_ids = torch.zeros(num_trajs, dtype=torch.long)
         # Initialize with -1 to indicate "not yet loaded"
         self.trajectory_lengths = torch.full((num_trajs,), -1, dtype=torch.long)
+        self.active_start_frames = torch.full((num_trajs,), -1, dtype=torch.long)
+        self.active_end_frames = torch.full((num_trajs,), -1, dtype=torch.long)
         
         # Fill metadata tensors (except trajectory_lengths which will be loaded lazily)
         for idx, info in enumerate(self.trajectory_info):
@@ -209,7 +211,7 @@ class MANOTrajectoryDataset(Dataset):
             print(f"    - {len(self.operator_to_id)} unique operators")
             print(f"    - {len(self.object_to_id)} unique objects")
             print(f"    - {len(self.manipulation_to_id)} unique manipulation types")
-            print(f"    - Trajectory lengths will be loaded on demand")
+            print(f"    - Trajectory lengths and active ranges will be loaded on demand")
     
     def _setup_cache(self):
         """Setup LRU cache for trajectory loading."""
@@ -379,9 +381,20 @@ class MANOTrajectoryDataset(Dataset):
         # Load trajectory (cached)
         data = self._load_trajectory_cached(str(traj_path))
         
-        # Update trajectory length if not yet loaded (lazy loading)
+        # Update trajectory length and active range if not yet loaded (lazy loading)
         if self.trajectory_lengths[idx] == -1:
             self.trajectory_lengths[idx] = min(data['num_frames'], self.max_sequence_length)
+            
+            # Load active frame range if available
+            if data['has_useful_frame_info']:
+                raw_data = data['raw_data']
+                # Store the actual frame numbers (not clipped to max_sequence_length)
+                self.active_start_frames[idx] = raw_data['useful_data_start_frame']
+                self.active_end_frames[idx] = raw_data['terminal_frame']
+            else:
+                # Use 0 and trajectory length as defaults if not available
+                self.active_start_frames[idx] = 0
+                self.active_end_frames[idx] = data['num_frames'] - 1
         
         # Process into tensors
         processed = self._process_trajectory(data)
@@ -402,6 +415,8 @@ class MANOTrajectoryDataset(Dataset):
             'object_id': self.object_ids[idx],
             'manipulation_id': self.manipulation_ids[idx],
             'trajectory_length': self.trajectory_lengths[idx],
+            'active_start_frame': self.active_start_frames[idx],
+            'active_end_frame': self.active_end_frames[idx],
         }
         
         return processed
@@ -444,39 +459,6 @@ class MANOTrajectoryDataset(Dataset):
                 indices.append(idx)
         return indices
     
-    def preload_all_lengths(self, verbose: bool = False) -> None:
-        """Preload all trajectory lengths if needed for analysis.
-        
-        This is optional - lengths are normally loaded on demand.
-        Use this if you need all lengths immediately (e.g., for statistics).
-        
-        Args:
-            verbose: Whether to print progress
-        """
-        unloaded_mask = self.trajectory_lengths == -1
-        unloaded_indices = torch.where(unloaded_mask)[0]
-        
-        if len(unloaded_indices) == 0:
-            if verbose:
-                print("All trajectory lengths already loaded")
-            return
-        
-        if verbose:
-            print(f"Loading lengths for {len(unloaded_indices)} trajectories...")
-        
-        for i, idx in enumerate(unloaded_indices):
-            idx_int = idx.item()
-            traj_path = self.trajectory_paths[idx_int]
-            data = self._load_trajectory_cached(str(traj_path))
-            self.trajectory_lengths[idx_int] = min(data['num_frames'], self.max_sequence_length)
-            
-            if verbose and (i + 1) % 100 == 0:
-                print(f"  Loaded {i + 1}/{len(unloaded_indices)} trajectories...")
-        
-        if verbose:
-            print(f"  All lengths loaded. Min: {self.trajectory_lengths.min().item()}, "
-                  f"Max: {self.trajectory_lengths.max().item()}, "
-                  f"Mean: {self.trajectory_lengths.float().mean().item():.1f}")
     
     def get_metadata_batch(self, indices: torch.Tensor) -> Dict[str, torch.Tensor]:
         """Get metadata tensors for multiple trajectories.
@@ -493,11 +475,13 @@ class MANOTrajectoryDataset(Dataset):
                 - object_ids: [N] tensor of object IDs
                 - manipulation_ids: [N] tensor of manipulation type IDs
                 - trajectory_lengths: [N] tensor of trajectory lengths
+                - active_start_frames: [N] tensor of active data start frames
+                - active_end_frames: [N] tensor of active data end frames
         """
         if isinstance(indices, list):
             indices = torch.tensor(indices, dtype=torch.long)
         
-        # Check if any trajectory lengths need to be loaded
+        # Check if any trajectory metadata needs to be loaded
         lengths = self.trajectory_lengths[indices]
         unloaded_mask = lengths == -1
         
@@ -509,10 +493,22 @@ class MANOTrajectoryDataset(Dataset):
                 traj_path = self.trajectory_paths[idx_int]
                 data = self._load_trajectory_cached(str(traj_path))
                 self.trajectory_lengths[idx_int] = min(data['num_frames'], self.max_sequence_length)
+                
+                # Load active frame range if available
+                if data['has_useful_frame_info']:
+                    raw_data = data['raw_data']
+                    self.active_start_frames[idx_int] = raw_data['useful_data_start_frame']
+                    self.active_end_frames[idx_int] = raw_data['terminal_frame']
+                else:
+                    # Use 0 and trajectory length as defaults if not available
+                    self.active_start_frames[idx_int] = 0
+                    self.active_end_frames[idx_int] = data['num_frames'] - 1
         
         return {
             'operator_ids': self.operator_ids[indices],
             'object_ids': self.object_ids[indices],
             'manipulation_ids': self.manipulation_ids[indices],
             'trajectory_lengths': self.trajectory_lengths[indices],
+            'active_start_frames': self.active_start_frames[indices],
+            'active_end_frames': self.active_end_frames[indices],
         }
