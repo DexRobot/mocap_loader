@@ -57,3 +57,6 @@ ENV/
 # OS
 .DS_Store
 Thumbs.db
+
+# TensorBoard runs
+runs/
