@@ -405,7 +405,7 @@ class TestRLTrajectoryBuffer:
         assert dones.device.type == "cuda"
     
     def test_variable_object_pose_dimensions(self, mock_dataset):
-        """Test handling of 6D vs 7D object poses."""
+        """Test that buffer enforces 7D object poses."""
         # Modify dataset to return 6D object poses
         class MockDataset6D(HandTrajectoryDataset):
             def __init__(self, base_dataset):
@@ -454,19 +454,14 @@ class TestRLTrajectoryBuffer:
         
         dataset_6d = MockDataset6D(mock_dataset)
         
-        buffer = RLTrajectoryBuffer(
-            dataset=dataset_6d,
-            num_envs=8,
-            device="cpu",
-            verbose=False
-        )
-        
-        # Should still output 7D poses (with w=1 for quaternion)
-        obs = buffer.get_current_observations()
-        assert obs['object_pose'].shape == (8, 7)
-        
-        # Check last dimension is 1.0 (quaternion w)
-        assert torch.all(buffer.buffers['object_pose'][:, 0, 6] == 1.0)
+        # Should fail fast with 6D poses at initialization
+        with pytest.raises(RuntimeError, match="object_pose must be 7D quaternion"):
+            buffer = RLTrajectoryBuffer(
+                dataset=dataset_6d,
+                num_envs=8,
+                device="cpu",
+                verbose=False
+            )
     
     def test_empty_reset(self, rl_buffer):
         """Test resetting with empty environment list."""

@@ -285,8 +285,24 @@ class HandTrajectoryDataset(Dataset):
             # Default shape parameters if not provided
             mano_shape = np.zeros((num_frames, 10))
         
-        # Extract object pose
+        # Extract object pose and ensure consistent 7D quaternion format
         object_pose = raw_data['obj_pose']  # [T, 6] or [T, 7]
+        
+        # Convert 6D axis-angle to 7D quaternion if needed
+        if object_pose.shape[-1] == 6:
+            from .transforms import axis_angle_to_quaternion
+            # Split into position and rotation
+            obj_pos = object_pose[..., :3]
+            obj_rot_aa = object_pose[..., 3:6]
+            # Convert rotation to quaternion
+            obj_rot_quat = axis_angle_to_quaternion(obj_rot_aa)
+            # Concatenate position and quaternion
+            object_pose = np.concatenate([obj_pos, obj_rot_quat], axis=-1)
+        elif object_pose.shape[-1] != 7:
+            raise RuntimeError(
+                f"object_pose must be either 6D (pos+axis_angle) or 7D (pos+quaternion). "
+                f"Got shape {object_pose.shape}"
+            )
         
         # Handle sequence length - always fixed for batching
         if num_frames > self.max_sequence_length:

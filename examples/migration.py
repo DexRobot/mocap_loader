@@ -83,9 +83,14 @@ def new_style_loading():
     hand_quat = apply_hand_rotation_offset(hand_quat)  # Apply -90° x-axis rotation
     
     # Get joint angles (replaces get_hand_joint_angles)
-    if hand_pose.shape[-1] >= 45:
-        joint_angles = mano_pose_to_joint_angles(hand_pose.cpu().numpy())
-        joint_angles = torch.from_numpy(joint_angles).to(dataset.device)
+    # Fail fast - hand_pose must have expected dimensions
+    if hand_pose.shape[-1] < 45:
+        raise RuntimeError(
+            f"hand_pose must have at least 45 dimensions for 15 joints. "
+            f"Got shape {hand_pose.shape}"
+        )
+    joint_angles = mano_pose_to_joint_angles(hand_pose.cpu().numpy())
+    joint_angles = torch.from_numpy(joint_angles).to(dataset.device)
     
     # Access vertices and joints if available
     if 'hand_verts' in sample:

@@ -164,16 +164,33 @@ def collate_variable_length(batch: List[Dict[str, Any]]) -> Dict[str, Any]:
             # Stack sequence lengths
             collated[key] = torch.tensor([sample[key] for sample in batch])
         elif isinstance(batch[0][key], torch.Tensor):
-            # Pad and stack tensors
+            # Check if tensors are variable-length (need padding) or pre-padded
+            first_shape = batch[0][key].shape[0]
+            needs_padding = first_shape != max_seq_len
+            
             tensors = []
-            for sample in batch:
+            for i, sample in enumerate(batch):
                 tensor = sample[key]
-                if len(tensor.shape) > 0 and tensor.shape[0] < max_seq_len:
-                    # Pad time dimension
-                    pad_size = max_seq_len - tensor.shape[0]
-                    pad_shape = (pad_size,) + tensor.shape[1:]
-                    padding = torch.zeros(pad_shape, dtype=tensor.dtype, device=tensor.device)
-                    tensor = torch.cat([tensor, padding], dim=0)
+                
+                if needs_padding:
+                    # Variable-length mode: pad tensors to max_seq_len
+                    if tensor.shape[0] < max_seq_len:
+                        pad_size = max_seq_len - tensor.shape[0]
+                        pad_shape = (pad_size,) + tensor.shape[1:]
+                        padding = torch.zeros(pad_shape, dtype=tensor.dtype, device=tensor.device)
+                        tensor = torch.cat([tensor, padding], dim=0)
+                    elif tensor.shape[0] > max_seq_len:
+                        # Truncate if needed
+                        tensor = tensor[:max_seq_len]
+                else:
+                    # Pre-padded mode: verify all tensors have expected shape
+                    if tensor.shape[0] != max_seq_len:
+                        raise RuntimeError(
+                            f"Inconsistent tensor shapes in batch. First sample has shape[0]={first_shape}, "
+                            f"but sample {i} has shape[0]={tensor.shape[0]}. "
+                            f"All tensors in a batch must have the same first dimension."
+                        )
+                
                 tensors.append(tensor)
             collated[key] = torch.stack(tensors)
         else:

@@ -103,22 +103,20 @@ class RLTrajectoryBuffer:
             dims = config['dims']
             dtype = config['dtype']
             
+            # Precompute shape based on field type
             if field_name.startswith('metadata_'):
                 # Metadata fields are 1D (one value per environment)
                 shape = (self.num_envs,)
-            elif dims is None and field_name == 'attention_mask':
-                # Attention mask is 2D (no feature dimension)
+            elif dims is None:
+                # 2D fields without feature dimension (e.g., attention_mask)
+                # These are special fields that need trajectory dimension but no feature dimension
                 shape = (self.num_envs, self.max_length)
-            elif dims is not None:
-                # Standard buffer with feature dimensions
-                if isinstance(dims, tuple):
-                    # Multi-dimensional features (e.g., mano_rotations: [15, 3])
-                    shape = (self.num_envs, self.max_length) + dims
-                else:
-                    # Single dimension features
-                    shape = (self.num_envs, self.max_length, dims)
+            elif isinstance(dims, tuple):
+                # Multi-dimensional features (e.g., mano_rotations: [15, 3])
+                shape = (self.num_envs, self.max_length) + dims
             else:
-                raise ValueError(f"Invalid configuration for field {field_name}")
+                # Single dimension features
+                shape = (self.num_envs, self.max_length, dims)
             
             self.buffers[field_name] = torch.zeros(
                 shape, device=self.device, dtype=dtype
@@ -175,23 +173,21 @@ class RLTrajectoryBuffer:
             dims = config['dims']
             dtype = config['dtype']
             
-            if dims is None and field_name == 'attention_mask':
-                # 2D tensor for attention mask
+            if dims is None:
+                # 2D fields without feature dimension (e.g., attention_mask)
                 batch_data[field_name] = torch.zeros(
                     (len(env_ids), batch_max_len), dtype=dtype
                 )
-            elif dims is not None:
-                # Tensor with feature dimensions
-                if isinstance(dims, tuple):
-                    # Multi-dimensional features (e.g., mano_rotations: [15, 3])
-                    batch_data[field_name] = torch.zeros(
-                        (len(env_ids), batch_max_len) + dims, dtype=dtype
-                    )
-                else:
-                    # Single dimension features
-                    batch_data[field_name] = torch.zeros(
-                        (len(env_ids), batch_max_len, dims), dtype=dtype
-                    )
+            elif isinstance(dims, tuple):
+                # Multi-dimensional features (e.g., mano_rotations: [15, 3])
+                batch_data[field_name] = torch.zeros(
+                    (len(env_ids), batch_max_len) + dims, dtype=dtype
+                )
+            else:
+                # Single dimension features
+                batch_data[field_name] = torch.zeros(
+                    (len(env_ids), batch_max_len, dims), dtype=dtype
+                )
         
         batch_lengths = torch.zeros(len(env_ids), dtype=torch.long)
         
@@ -204,19 +200,18 @@ class RLTrajectoryBuffer:
                 # Skip metadata fields
                 if field_name.startswith('metadata_'):
                     continue
+                # Standard field copy - data format must be consistent
+                traj_data = traj[field_name][:length]
+                
+                # Validate expected shapes - fail fast on unexpected data
                 if field_name == 'object_pose':
-                    # Handle object pose (may be 6 or 7 dimensions)
-                    obj_pose = traj['object_pose'][:length]
-                    if obj_pose.shape[-1] == 6:
-                        # Convert 6D pose to 7D (add w=1 for quaternion)
-                        batch_data[field_name][i, :length, :6] = obj_pose
-                        batch_data[field_name][i, :length, 6] = 1.0
-                    else:
-                        batch_data[field_name][i, :length] = obj_pose
-                else:
-                    # Standard field copy
-                    traj_data = traj[field_name][:length]
-                    batch_data[field_name][i, :length] = traj_data
+                    if traj_data.shape[-1] != 7:
+                        raise RuntimeError(
+                            f"object_pose must be 7D quaternion format at this stage. "
+                            f"Got shape {traj_data.shape}. Data should be converted during loading."
+                        )
+                
+                batch_data[field_name][i, :length] = traj_data
             
             batch_lengths[i] = length
         
@@ -437,23 +432,21 @@ class RLTrajectoryBuffer:
                     window_data[field_name] = torch.zeros(
                         (self.num_envs,), device=self.device, dtype=dtype
                     )
-            elif dims is None and field_name == 'attention_mask':
-                # 2D tensor for attention mask
+            elif dims is None:
+                # 2D fields without feature dimension (e.g., attention_mask)
                 window_data[field_name] = torch.zeros(
                     (self.num_envs, window_size), device=self.device, dtype=dtype
                 )
-            elif dims is not None:
-                # Tensor with feature dimensions
-                if isinstance(dims, tuple):
-                    # Multi-dimensional features (e.g., mano_rotations: [15, 3])
-                    window_data[field_name] = torch.zeros(
-                        (self.num_envs, window_size) + dims, device=self.device, dtype=dtype
-                    )
-                else:
-                    # Single dimension features
-                    window_data[field_name] = torch.zeros(
-                        (self.num_envs, window_size, dims), device=self.device, dtype=dtype
-                    )
+            elif isinstance(dims, tuple):
+                # Multi-dimensional features (e.g., mano_rotations: [15, 3])
+                window_data[field_name] = torch.zeros(
+                    (self.num_envs, window_size) + dims, device=self.device, dtype=dtype
+                )
+            else:
+                # Single dimension features
+                window_data[field_name] = torch.zeros(
+                    (self.num_envs, window_size, dims), device=self.device, dtype=dtype
+                )
         
         # Vectorized window extraction
         for env_idx in range(self.num_envs):
