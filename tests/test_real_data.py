@@ -44,10 +44,10 @@ def test_single_trajectory():
             print(f"  {key}: {value}")
     
     # Validate expected shapes
-    assert 'hand_pose' in traj, "Missing hand_pose"
-    assert 'hand_shape' in traj, "Missing hand_shape"
-    assert 'hand_trans' in traj, "Missing hand_trans"
-    assert 'hand_rot' in traj, "Missing hand_rot"
+    assert 'mano_rotations' in traj, "Missing hand_pose"
+    assert 'mano_shape' in traj, "Missing hand_shape"
+    assert 'mano_translation' in traj, "Missing hand_trans"
+    assert 'mano_global_rotation' in traj, "Missing hand_rot"
     assert 'object_pose' in traj, "Missing object_pose"
     
     # Check for vertices and joints
@@ -221,8 +221,8 @@ def test_sequence_length_handling():
     print(f"\nFixed length dataset (length={fixed_length}):")
     for i in range(min(3, len(dataset_fixed))):
         traj = dataset_fixed[i]
-        print(f"  Trajectory {i}: shape = {traj['hand_pose'].shape}, actual_length = {traj['sequence_length']}")
-        assert traj['hand_pose'].shape[0] == fixed_length, "Fixed length not applied correctly"
+        print(f"  Trajectory {i}: shape = {traj['mano_rotations'].shape}, actual_length = {traj['sequence_length']}")
+        assert traj['mano_rotations'].shape[0] == fixed_length, "Fixed length not applied correctly"
     
     print("\n✓ Sequence length handling test passed!")
 

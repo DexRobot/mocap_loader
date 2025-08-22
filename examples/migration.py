@@ -73,9 +73,9 @@ def new_style_loading():
     sample = dataset[0]  # Or use random.randint(0, len(dataset)-1) for random
     
     # Access data directly - already in tensor format
-    hand_pose = sample['hand_pose']  # MANO pose parameters
-    hand_trans = sample['hand_trans']  # Global translation
-    hand_rot = sample['hand_rot']  # Global rotation (axis-angle)
+    hand_pose = sample['mano_rotations']  # MANO pose parameters
+    hand_trans = sample['mano_translation']  # Global translation
+    hand_rot = sample['mano_global_rotation']  # Global rotation (axis-angle)
     object_pose = sample['object_pose']  # Object pose
     
     # Convert to quaternions if needed (replaces get_hand_wrist_trajectory)

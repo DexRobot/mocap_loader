@@ -106,7 +106,7 @@ def simulate_rl_training(args):
                       f"traj_len={metadata['trajectory_length'][env_idx].item()}")
         
         # Get hand pose for policy input
-        hand_pose = obs['hand_pose']  # [num_envs, hand_pose_dim]
+        hand_pose = obs['mano_rotations']  # [num_envs, hand_pose_dim]
         
         # Compute actions using policy
         with torch.no_grad():

@@ -271,19 +271,19 @@ class HandTrajectoryDataset(Dataset):
         num_frames = data['num_frames']
         
         # Extract MANO parameters
-        hand_pose = raw_data['raw_hand_data']['pose']  # [T, 45] or [T, 48]
-        hand_trans = raw_data['raw_hand_data']['global_translation']  # [T, 3]
-        hand_rot = raw_data['raw_hand_data']['global_rotation']  # [T, 3]
+        mano_pose_flat = raw_data['raw_hand_data']['pose']  # [T, 45] or [T, 48]
+        mano_translation = raw_data['raw_hand_data']['global_translation']  # [T, 3]
+        mano_global_rotation = raw_data['raw_hand_data']['global_rotation']  # [T, 3]
         
         # Handle shape parameters (might be static or per-frame)
         if 'shape' in raw_data['raw_hand_data']:
-            hand_shape = raw_data['raw_hand_data']['shape']
-            if hand_shape.ndim == 1:
+            mano_shape = raw_data['raw_hand_data']['shape']
+            if mano_shape.ndim == 1:
                 # Static shape, expand to all frames
-                hand_shape = np.tile(hand_shape[np.newaxis, :], (num_frames, 1))
+                mano_shape = np.tile(mano_shape[np.newaxis, :], (num_frames, 1))
         else:
             # Default shape parameters if not provided
-            hand_shape = np.zeros((num_frames, 10))
+            mano_shape = np.zeros((num_frames, 10))
         
         # Extract object pose
         object_pose = raw_data['obj_pose']  # [T, 6] or [T, 7]
@@ -291,18 +291,18 @@ class HandTrajectoryDataset(Dataset):
         # Handle sequence length - always fixed for batching
         if num_frames > self.max_sequence_length:
             # Truncate
-            hand_pose = hand_pose[:self.max_sequence_length]
-            hand_shape = hand_shape[:self.max_sequence_length]
-            hand_trans = hand_trans[:self.max_sequence_length]
-            hand_rot = hand_rot[:self.max_sequence_length]
+            mano_pose_flat = mano_pose_flat[:self.max_sequence_length]
+            mano_shape = mano_shape[:self.max_sequence_length]
+            mano_translation = mano_translation[:self.max_sequence_length]
+            mano_global_rotation = mano_global_rotation[:self.max_sequence_length]
             object_pose = object_pose[:self.max_sequence_length]
         elif num_frames < self.max_sequence_length:
             # Pad with zeros
             pad_length = self.max_sequence_length - num_frames
-            hand_pose = np.pad(hand_pose, ((0, pad_length), (0, 0)), mode='constant')
-            hand_shape = np.pad(hand_shape, ((0, pad_length), (0, 0)), mode='constant')
-            hand_trans = np.pad(hand_trans, ((0, pad_length), (0, 0)), mode='constant')
-            hand_rot = np.pad(hand_rot, ((0, pad_length), (0, 0)), mode='constant')
+            mano_pose_flat = np.pad(mano_pose_flat, ((0, pad_length), (0, 0)), mode='constant')
+            mano_shape = np.pad(mano_shape, ((0, pad_length), (0, 0)), mode='constant')
+            mano_translation = np.pad(mano_translation, ((0, pad_length), (0, 0)), mode='constant')
+            mano_global_rotation = np.pad(mano_global_rotation, ((0, pad_length), (0, 0)), mode='constant')
             object_pose = np.pad(object_pose, ((0, pad_length), (0, 0)), mode='constant')
         
         # Create attention mask to distinguish real data from padding
@@ -310,12 +310,16 @@ class HandTrajectoryDataset(Dataset):
         attention_mask = torch.zeros(self.max_sequence_length)
         attention_mask[:actual_length] = 1.0
         
-        # Convert to tensors
+        # Convert to tensors and reshape mano_rotations to [T, 15, 3]
+        # mano_pose_flat is [T, 45] or [T, 48] - we take first 45 for 15 joints
+        mano_pose_tensor = torch.from_numpy(mano_pose_flat[..., :45]).float()
+        mano_rotations = mano_pose_tensor.reshape(-1, 15, 3)  # [T, 15, 3]
+        
         result = {
-            'hand_pose': torch.from_numpy(hand_pose).float(),
-            'hand_shape': torch.from_numpy(hand_shape).float(),
-            'hand_trans': torch.from_numpy(hand_trans).float(),
-            'hand_rot': torch.from_numpy(hand_rot).float(),
+            'mano_rotations': mano_rotations,  # [T, 15, 3] - 15 joints × 3 axis-angle parameters
+            'mano_shape': torch.from_numpy(mano_shape).float(),
+            'mano_translation': torch.from_numpy(mano_translation).float(),
+            'mano_global_rotation': torch.from_numpy(mano_global_rotation).float(),
             'object_pose': torch.from_numpy(object_pose).float(),
             'attention_mask': attention_mask.float(),
             'sequence_length': actual_length,
@@ -364,10 +368,10 @@ class HandTrajectoryDataset(Dataset):
             
         Returns:
             Dictionary containing:
-                - hand_pose: [T, 45/48] MANO pose parameters
-                - hand_shape: [T, 10] MANO shape parameters
-                - hand_trans: [T, 3] Global translation
-                - hand_rot: [T, 3] Global rotation (axis-angle)
+                - mano_rotations: [T, 15, 3] MANO joint rotations (15 joints × 3 axis-angle parameters)
+                - mano_shape: [T, 10] MANO shape parameters
+                - mano_translation: [T, 3] Global translation
+                - mano_global_rotation: [T, 3] Global rotation (axis-angle)
                 - object_pose: [T, 6/7] Object pose (position + rotation)
                 - attention_mask: [T] Binary mask (1.0 for real data, 0.0 for padding)
                 - sequence_length: Actual sequence length (before padding)

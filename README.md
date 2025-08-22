@@ -33,12 +33,16 @@ dataloader = create_dataloader(
 
 # Training loop
 for batch in dataloader:
-    hand_pose = batch['hand_pose']      # [B, T, 48] MANO pose
-    hand_shape = batch['hand_shape']    # [B, T, 10] Shape params
-    hand_trans = batch['hand_trans']    # [B, T, 3] Translation
-    hand_rot = batch['hand_rot']        # [B, T, 3] Rotation
-    object_pose = batch['object_pose']  # [B, T, 6/7] Object pose
-    attention_mask = batch['attention_mask']  # [B, T] Binary mask
+    mano_rotations = batch['mano_rotations']      # [B, T, 15, 3] MANO joint rotations (15 joints × 3 axis-angle)
+    mano_shape = batch['mano_shape']              # [B, T, 10] Shape params
+    mano_translation = batch['mano_translation']  # [B, T, 3] Translation
+    mano_global_rotation = batch['mano_global_rotation']  # [B, T, 3] Global rotation
+    object_pose = batch['object_pose']            # [B, T, 6/7] Object pose
+    attention_mask = batch['attention_mask']      # [B, T] Binary mask
+    
+    # If you need to feed to MANO model (expects flat format):
+    # mano_input = mano_rotations.view(B, T, -1)  # Flatten to [B, T, 45]
+    
     # ... training code
 ```
 
@@ -63,11 +67,23 @@ Each `.npy` file contains a dictionary with:
 - `joints`: `[T, 21, 3]` - Hand joints
 - `obj_pose`: `[T, 6/7]` - Object pose (position + rotation)
 - `raw_hand_data`: Dictionary containing:
-  - `pose`: `[T, 45/48]` - MANO pose parameters
+  - `pose`: `[T, 45/48]` - MANO pose parameters (raw flat format)
   - `global_translation`: `[T, 3]` - Global translation
   - `global_rotation`: `[T, 3]` - Global rotation (axis-angle)
   - `shape`: `[10]` - Shape parameters
 - `timestamp`: `[T]` - Time stamps
+
+### Dataset Output Format
+
+The dataset returns tensors with the following structure:
+- `mano_rotations`: `[T, 15, 3]` - MANO joint rotations (15 joints × 3 axis-angle parameters)
+- `mano_shape`: `[T, 10]` - MANO shape parameters
+- `mano_translation`: `[T, 3]` - Global translation
+- `mano_global_rotation`: `[T, 3]` - Global rotation (axis-angle)
+- `object_pose`: `[T, 6/7]` - Object pose
+- `attention_mask`: `[T]` - Binary mask for valid frames
+
+Note: The `mano_rotations` are reshaped from the raw flat format `[T, 45]` to structured format `[T, 15, 3]` for clarity. When feeding to MANO model, flatten back using `.view(B, T, -1)`.
 
 ## Attention Masks
 

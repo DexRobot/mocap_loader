@@ -97,27 +97,27 @@ def test_dataset_getitem(create_mock_dataset):
     sample = dataset[0]
     
     # Check required fields
-    assert 'hand_pose' in sample
-    assert 'hand_shape' in sample
-    assert 'hand_trans' in sample
-    assert 'hand_rot' in sample
+    assert 'mano_rotations' in sample
+    assert 'mano_shape' in sample
+    assert 'mano_translation' in sample
+    assert 'mano_global_rotation' in sample
     assert 'object_pose' in sample
     assert 'trajectory_id' in sample
     assert 'metadata' in sample
     assert 'sequence_length' in sample
     
     # Check tensor types
-    assert isinstance(sample['hand_pose'], torch.Tensor)
-    assert isinstance(sample['hand_shape'], torch.Tensor)
-    assert isinstance(sample['hand_trans'], torch.Tensor)
-    assert isinstance(sample['hand_rot'], torch.Tensor)
+    assert isinstance(sample['mano_rotations'], torch.Tensor)
+    assert isinstance(sample['mano_shape'], torch.Tensor)
+    assert isinstance(sample['mano_translation'], torch.Tensor)
+    assert isinstance(sample['mano_global_rotation'], torch.Tensor)
     assert isinstance(sample['object_pose'], torch.Tensor)
     
     # Check shapes with fixed max sequence length
-    assert sample['hand_pose'].shape[0] == 100
-    assert sample['hand_shape'].shape[0] == 100
-    assert sample['hand_trans'].shape == (100, 3)
-    assert sample['hand_rot'].shape == (100, 3)
+    assert sample['mano_rotations'].shape == (100, 15, 3)  # Structured format
+    assert sample['mano_shape'].shape[0] == 100
+    assert sample['mano_translation'].shape == (100, 3)
+    assert sample['mano_global_rotation'].shape == (100, 3)
     assert sample['object_pose'].shape[0] == 100
     
     # Check metadata
@@ -143,7 +143,7 @@ def test_dataset_caching(create_mock_dataset):
     second_sample = dataset[0]
     
     # Check that cache is working by verifying we get the same data
-    assert torch.equal(first_sample['hand_pose'], second_sample['hand_pose'])
+    assert torch.equal(first_sample['mano_rotations'], second_sample['mano_rotations'])
     assert first_sample['trajectory_id'] == second_sample['trajectory_id']
 
 
@@ -179,7 +179,7 @@ def test_sequence_padding_truncation(create_mock_dataset):
         max_sequence_length=30,  # Short sequences
     )
     sample = dataset_short[0]
-    assert sample['hand_pose'].shape[0] == 30
+    assert sample['mano_rotations'].shape[0] == 30
     
     # Test padding
     dataset_long = HandTrajectoryDataset(
@@ -187,7 +187,7 @@ def test_sequence_padding_truncation(create_mock_dataset):
         max_sequence_length=200,  # Longer than most sequences
     )
     sample = dataset_long[0]
-    assert sample['hand_pose'].shape[0] == 200
+    assert sample['mano_rotations'].shape[0] == 200
     
     # Check that actual sequence length is preserved
     assert sample['sequence_length'] <= 200
@@ -289,7 +289,7 @@ def test_device_handling(create_mock_dataset):
         device="cpu",
     )
     sample = dataset_cpu[0]
-    assert sample['hand_pose'].device == torch.device("cpu")
+    assert sample['mano_rotations'].device == torch.device("cpu")
     
     # Test CUDA device if available
     if torch.cuda.is_available():
@@ -298,7 +298,7 @@ def test_device_handling(create_mock_dataset):
             device="cuda",
         )
         sample = dataset_cuda[0]
-        assert sample['hand_pose'].is_cuda
+        assert sample['mano_rotations'].is_cuda
 
 
 def test_empty_dataset_error():

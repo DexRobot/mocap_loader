@@ -19,10 +19,10 @@ def create_mock_trajectory(
 ) -> Dict[str, Any]:
     """Create a mock trajectory for testing."""
     return {
-        'hand_pose': torch.randn(sequence_length, 45),
-        'hand_shape': torch.randn(sequence_length, 10),
-        'hand_trans': torch.randn(sequence_length, 3),
-        'hand_rot': torch.randn(sequence_length, 3),
+        'mano_rotations': torch.randn(sequence_length, 15, 3),  # Structured format
+        'mano_shape': torch.randn(sequence_length, 10),
+        'mano_translation': torch.randn(sequence_length, 3),
+        'mano_global_rotation': torch.randn(sequence_length, 3),
         'object_pose': torch.randn(sequence_length, 7),
         'attention_mask': torch.ones(sequence_length),
         'sequence_length': sequence_length,
@@ -93,17 +93,24 @@ def create_mock_dataset(
             
             if seq_len > self.max_sequence_length:
                 # Truncate
-                for key in ['hand_pose', 'hand_shape', 'hand_trans', 'hand_rot', 'object_pose']:
+                for key in ['mano_rotations', 'mano_shape', 'mano_translation', 'mano_global_rotation', 'object_pose']:
                     result[key] = traj[key][:self.max_sequence_length]
                 result['attention_mask'] = torch.ones(self.max_sequence_length)
                 result['sequence_length'] = self.max_sequence_length
             else:
                 # Pad
                 pad_len = self.max_sequence_length - seq_len
-                for key in ['hand_pose', 'hand_shape', 'hand_trans', 'hand_rot', 'object_pose']:
-                    result[key] = torch.nn.functional.pad(
-                        traj[key], (0, 0, 0, pad_len), mode='constant', value=0
-                    )
+                for key in ['mano_rotations', 'mano_shape', 'mano_translation', 'mano_global_rotation', 'object_pose']:
+                    if key == 'mano_rotations':
+                        # Special padding for 3D tensor [T, 15, 3]
+                        result[key] = torch.nn.functional.pad(
+                            traj[key], (0, 0, 0, 0, 0, pad_len), mode='constant', value=0
+                        )
+                    else:
+                        # Standard padding for 2D tensors [T, D]
+                        result[key] = torch.nn.functional.pad(
+                            traj[key], (0, 0, 0, pad_len), mode='constant', value=0
+                        )
                 result['attention_mask'] = torch.zeros(self.max_sequence_length)
                 result['attention_mask'][:seq_len] = 1.0
                 result['sequence_length'] = seq_len
@@ -161,10 +168,10 @@ class TestRLTrajectoryBuffer:
         )
         
         # Check buffer shapes
-        assert buffer.buffers['hand_pose'].shape == (num_envs, max_length, 45)
-        assert buffer.buffers['hand_shape'].shape == (num_envs, max_length, 10)
-        assert buffer.buffers['hand_trans'].shape == (num_envs, max_length, 3)
-        assert buffer.buffers['hand_rot'].shape == (num_envs, max_length, 3)
+        assert buffer.buffers['mano_rotations'].shape == (num_envs, max_length, 15, 3)  # Structured format
+        assert buffer.buffers['mano_shape'].shape == (num_envs, max_length, 10)
+        assert buffer.buffers['mano_translation'].shape == (num_envs, max_length, 3)
+        assert buffer.buffers['mano_global_rotation'].shape == (num_envs, max_length, 3)
         assert buffer.buffers['object_pose'].shape == (num_envs, max_length, 7)
         assert buffer.buffers['attention_mask'].shape == (num_envs, max_length)
         
@@ -185,16 +192,16 @@ class TestRLTrajectoryBuffer:
         obs = rl_buffer.get_current_observations()
         
         # Check returned keys - should NOT include metadata by default
-        expected_keys = {'hand_pose', 'hand_shape', 'hand_trans', 
-                        'hand_rot', 'object_pose', 'attention_mask'}
+        expected_keys = {'mano_rotations', 'mano_shape', 'mano_translation', 
+                        'mano_global_rotation', 'object_pose', 'attention_mask'}
         assert set(obs.keys()) == expected_keys
         
         # Check shapes
         num_envs = rl_buffer.num_envs
-        assert obs['hand_pose'].shape == (num_envs, 45)
-        assert obs['hand_shape'].shape == (num_envs, 10)
-        assert obs['hand_trans'].shape == (num_envs, 3)
-        assert obs['hand_rot'].shape == (num_envs, 3)
+        assert obs['mano_rotations'].shape == (num_envs, 15, 3)  # Structured format
+        assert obs['mano_shape'].shape == (num_envs, 10)
+        assert obs['mano_translation'].shape == (num_envs, 3)
+        assert obs['mano_global_rotation'].shape == (num_envs, 3)
         assert obs['object_pose'].shape == (num_envs, 7)
         assert obs['attention_mask'].shape == (num_envs,)
         
@@ -215,8 +222,8 @@ class TestRLTrajectoryBuffer:
         # Check that observations are from timestep 0
         for env_idx in range(num_envs):
             assert torch.allclose(
-                obs['hand_pose'][env_idx],
-                rl_buffer.buffers['hand_pose'][env_idx, 0]
+                obs['mano_rotations'][env_idx],
+                rl_buffer.buffers['mano_rotations'][env_idx, 0]
             )
     
     def test_get_current_metadata(self, rl_buffer):
@@ -248,7 +255,7 @@ class TestRLTrajectoryBuffer:
         assert torch.all(rl_buffer.current_timesteps == initial_timesteps + 1)
         
         # Check observations shape
-        assert obs['hand_pose'].shape == (rl_buffer.num_envs, 45)
+        assert obs['mano_rotations'].shape == (rl_buffer.num_envs, 15, 3)  # Structured format
         
         # Initially no environments should be done
         assert not dones.any()
@@ -313,14 +320,14 @@ class TestRLTrajectoryBuffer:
         obs = rl_buffer.get_observations_at_timestep(timestep)
         
         # Check shapes
-        assert obs['hand_pose'].shape == (rl_buffer.num_envs, 45)
+        assert obs['mano_rotations'].shape == (rl_buffer.num_envs, 15, 3)  # Structured format
         
         # Check data matches buffer at that timestep
         for env_idx in range(rl_buffer.num_envs):
             expected_timestep = min(timestep, rl_buffer.trajectory_lengths[env_idx] - 1)
             assert torch.allclose(
-                obs['hand_pose'][env_idx],
-                rl_buffer.buffers['hand_pose'][env_idx, expected_timestep]
+                obs['mano_rotations'][env_idx],
+                rl_buffer.buffers['mano_rotations'][env_idx, expected_timestep]
             )
     
     def test_trajectory_window(self, rl_buffer):
@@ -336,7 +343,7 @@ class TestRLTrajectoryBuffer:
             centered=False
         )
         
-        assert window['hand_pose'].shape == (rl_buffer.num_envs, window_size, 45)
+        assert window['mano_rotations'].shape == (rl_buffer.num_envs, window_size, 15, 3)  # Structured format
         assert window['attention_mask'].shape == (rl_buffer.num_envs, window_size)
         # Metadata should not be included by default
         assert 'metadata_operator_id' not in window
@@ -348,7 +355,7 @@ class TestRLTrajectoryBuffer:
             include_metadata=True
         )
         
-        assert centered_window['hand_pose'].shape == (rl_buffer.num_envs, 11, 45)
+        assert centered_window['mano_rotations'].shape == (rl_buffer.num_envs, 11, 15, 3)  # Structured format
         # Check metadata is included and has correct shape (1D, not windowed)
         assert 'metadata_operator_id' in centered_window
         assert centered_window['metadata_operator_id'].shape == (rl_buffer.num_envs,)
@@ -385,16 +392,16 @@ class TestRLTrajectoryBuffer:
         )
         
         # Check buffers are on GPU
-        assert buffer.buffers['hand_pose'].device.type == "cuda"
+        assert buffer.buffers['mano_rotations'].device.type == "cuda"
         assert buffer.current_timesteps.device.type == "cuda"
         
         # Test operations stay on GPU
         obs = buffer.get_current_observations()
-        assert obs['hand_pose'].device.type == "cuda"
+        assert obs['mano_rotations'].device.type == "cuda"
         
         # Step and check
         obs, dones = buffer.step()
-        assert obs['hand_pose'].device.type == "cuda"
+        assert obs['mano_rotations'].device.type == "cuda"
         assert dones.device.type == "cuda"
     
     def test_variable_object_pose_dimensions(self, mock_dataset):
@@ -422,10 +429,10 @@ class TestRLTrajectoryBuffer:
             def __getitem__(self, idx):
                 traj = self.trajectories[idx]
                 result = {
-                    'hand_pose': traj['hand_pose'][:self.max_sequence_length],
-                    'hand_shape': traj['hand_shape'][:self.max_sequence_length],
-                    'hand_trans': traj['hand_trans'][:self.max_sequence_length],
-                    'hand_rot': traj['hand_rot'][:self.max_sequence_length],
+                    'mano_rotations': traj['mano_rotations'][:self.max_sequence_length],
+                    'mano_shape': traj['mano_shape'][:self.max_sequence_length],
+                    'mano_translation': traj['mano_translation'][:self.max_sequence_length],
+                    'mano_global_rotation': traj['mano_global_rotation'][:self.max_sequence_length],
                     'object_pose': traj['object_pose'][:self.max_sequence_length, :6],  # 6D
                     'attention_mask': traj['attention_mask'][:self.max_sequence_length],
                     'sequence_length': min(traj['sequence_length'], self.max_sequence_length),

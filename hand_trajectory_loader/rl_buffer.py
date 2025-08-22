@@ -29,10 +29,10 @@ class RLTrajectoryBuffer:
     
     # Field configuration: name -> (dimensions, dtype)
     FIELD_CONFIGS = {
-        'hand_pose': {'dims': 45, 'dtype': torch.float32},  # 15 joints × 3 parameters
-        'hand_shape': {'dims': 10, 'dtype': torch.float32},
-        'hand_trans': {'dims': 3, 'dtype': torch.float32},
-        'hand_rot': {'dims': 3, 'dtype': torch.float32},
+        'mano_rotations': {'dims': (15, 3), 'dtype': torch.float32},  # 15 joints × 3 axis-angle parameters
+        'mano_shape': {'dims': 10, 'dtype': torch.float32},
+        'mano_translation': {'dims': 3, 'dtype': torch.float32},
+        'mano_global_rotation': {'dims': 3, 'dtype': torch.float32},
         'object_pose': {'dims': 7, 'dtype': torch.float32},
         'attention_mask': {'dims': None, 'dtype': torch.float32},  # 1D, no feature dim
         # Metadata fields (1D tensors, no trajectory dimension)
@@ -93,9 +93,9 @@ class RLTrajectoryBuffer:
         self.reset_envs(torch.arange(num_envs))
     
     @property
-    def hand_pose_dim(self) -> int:
-        """Get the dimension of hand pose parameters."""
-        return self.field_configs['hand_pose']['dims']
+    def mano_rotations_shape(self) -> Tuple[int, int]:
+        """Get the shape of mano rotations parameters."""
+        return self.field_configs['mano_rotations']['dims']
     
     def _init_buffers(self):
         """Initialize all trajectory buffers based on field configuration."""
@@ -110,8 +110,13 @@ class RLTrajectoryBuffer:
                 # Attention mask is 2D (no feature dimension)
                 shape = (self.num_envs, self.max_length)
             elif dims is not None:
-                # Standard 3D buffer with feature dimensions
-                shape = (self.num_envs, self.max_length, dims)
+                # Standard buffer with feature dimensions
+                if isinstance(dims, tuple):
+                    # Multi-dimensional features (e.g., mano_rotations: [15, 3])
+                    shape = (self.num_envs, self.max_length) + dims
+                else:
+                    # Single dimension features
+                    shape = (self.num_envs, self.max_length, dims)
             else:
                 raise ValueError(f"Invalid configuration for field {field_name}")
             
@@ -176,10 +181,17 @@ class RLTrajectoryBuffer:
                     (len(env_ids), batch_max_len), dtype=dtype
                 )
             elif dims is not None:
-                # 3D tensor with feature dimensions
-                batch_data[field_name] = torch.zeros(
-                    (len(env_ids), batch_max_len, dims), dtype=dtype
-                )
+                # Tensor with feature dimensions
+                if isinstance(dims, tuple):
+                    # Multi-dimensional features (e.g., mano_rotations: [15, 3])
+                    batch_data[field_name] = torch.zeros(
+                        (len(env_ids), batch_max_len) + dims, dtype=dtype
+                    )
+                else:
+                    # Single dimension features
+                    batch_data[field_name] = torch.zeros(
+                        (len(env_ids), batch_max_len, dims), dtype=dtype
+                    )
         
         batch_lengths = torch.zeros(len(env_ids), dtype=torch.long)
         
@@ -203,7 +215,8 @@ class RLTrajectoryBuffer:
                         batch_data[field_name][i, :length] = obj_pose
                 else:
                     # Standard field copy
-                    batch_data[field_name][i, :length] = traj[field_name][:length]
+                    traj_data = traj[field_name][:length]
+                    batch_data[field_name][i, :length] = traj_data
             
             batch_lengths[i] = length
         
@@ -238,10 +251,10 @@ class RLTrajectoryBuffer:
         
         Returns:
             Dictionary containing current observations for all environments:
-            - hand_pose: [N, 45/48] MANO pose parameters
-            - hand_shape: [N, 10] MANO shape parameters
-            - hand_trans: [N, 3] Global translation
-            - hand_rot: [N, 3] Global rotation
+            - mano_rotations: [N, 15, 3] MANO joint rotations (15 joints × 3 axis-angle)
+            - mano_shape: [N, 10] MANO shape parameters
+            - mano_translation: [N, 3] Global translation
+            - mano_global_rotation: [N, 3] Global rotation
             - object_pose: [N, 7] Object pose (position + quaternion)
             - attention_mask: [N] Binary mask for valid data
             
@@ -430,10 +443,17 @@ class RLTrajectoryBuffer:
                     (self.num_envs, window_size), device=self.device, dtype=dtype
                 )
             elif dims is not None:
-                # 3D tensor with feature dimensions
-                window_data[field_name] = torch.zeros(
-                    (self.num_envs, window_size, dims), device=self.device, dtype=dtype
-                )
+                # Tensor with feature dimensions
+                if isinstance(dims, tuple):
+                    # Multi-dimensional features (e.g., mano_rotations: [15, 3])
+                    window_data[field_name] = torch.zeros(
+                        (self.num_envs, window_size) + dims, device=self.device, dtype=dtype
+                    )
+                else:
+                    # Single dimension features
+                    window_data[field_name] = torch.zeros(
+                        (self.num_envs, window_size, dims), device=self.device, dtype=dtype
+                    )
         
         # Vectorized window extraction
         for env_idx in range(self.num_envs):

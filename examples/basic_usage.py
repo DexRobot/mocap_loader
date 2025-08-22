@@ -43,8 +43,8 @@ def main():
     print("\n--- Single Trajectory Example ---")
     sample = dataset[0]
     print(f"Trajectory ID: {sample['trajectory_id']}")
-    print(f"Hand pose shape: {sample['hand_pose'].shape}")
-    print(f"Hand shape params: {sample['hand_shape'].shape}")
+    print(f"Hand pose shape: {sample['mano_rotations'].shape}")
+    print(f"Hand shape params: {sample['mano_shape'].shape}")
     print(f"Object pose shape: {sample['object_pose'].shape}")
     print(f"Attention mask shape: {sample['attention_mask'].shape}")
     print(f"Sequence length: {sample['sequence_length']}")
@@ -78,7 +78,7 @@ def main():
     # Iterate through batches
     for i, batch in enumerate(dataloader):
         print(f"\nBatch {i}:")
-        print(f"  Hand pose shape: {batch['hand_pose'].shape}")
+        print(f"  Hand pose shape: {batch['mano_rotations'].shape}")
         print(f"  Object pose shape: {batch['object_pose'].shape}")
         print(f"  Trajectory IDs: {batch['trajectory_id']}")
         

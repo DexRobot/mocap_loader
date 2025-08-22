@@ -83,13 +83,13 @@ def test_basic_dataloader(create_test_dataset):
     # Test iteration
     batch_count = 0
     for batch in dataloader:
-        assert 'hand_pose' in batch
-        assert 'hand_shape' in batch
+        assert 'mano_rotations' in batch
+        assert 'mano_shape' in batch
         assert 'object_pose' in batch
         assert 'trajectory_id' in batch
         
         # Check batch dimension
-        assert batch['hand_pose'].shape[0] <= 4
+        assert batch['mano_rotations'].shape[0] <= 4
         
         batch_count += 1
     
@@ -224,13 +224,13 @@ def test_variable_length_collate(create_test_dataset):
     
     for batch in loader:
         # All sequences in batch should have same length (padded)
-        batch_size = batch['hand_pose'].shape[0]
-        seq_len = batch['hand_pose'].shape[1]
+        batch_size = batch['mano_rotations'].shape[0]
+        seq_len = batch['mano_rotations'].shape[1]
         
         # Check all tensors have consistent shape
-        assert batch['hand_shape'].shape == (batch_size, seq_len, 10)
-        assert batch['hand_trans'].shape == (batch_size, seq_len, 3)
-        assert batch['hand_rot'].shape == (batch_size, seq_len, 3)
+        assert batch['mano_shape'].shape == (batch_size, seq_len, 10)
+        assert batch['mano_translation'].shape == (batch_size, seq_len, 3)
+        assert batch['mano_global_rotation'].shape == (batch_size, seq_len, 3)
         
         # Sequence lengths should be preserved
         assert batch['sequence_length'].shape == (batch_size,)
@@ -289,7 +289,7 @@ def test_pin_memory(create_test_dataset):
     
     for batch in loader:
         # Check if tensors are pinned
-        assert batch['hand_pose'].is_pinned()
+        assert batch['mano_rotations'].is_pinned()
         break
 
 

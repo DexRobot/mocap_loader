@@ -87,7 +87,9 @@ def test_training_pipeline():
         
         for batch_idx, batch in enumerate(dataloader):
             # Move data to device
-            hand_pose = batch['hand_pose'].to(device)
+            mano_rotations = batch['mano_rotations'].to(device)  # [B, T, 15, 3]
+            # Flatten to [B, T, 45] for the model (which expects MANO format)
+            hand_pose = mano_rotations.view(mano_rotations.shape[0], mano_rotations.shape[1], -1)
             object_pose = batch['object_pose'].to(device)
             
             # Forward pass
@@ -141,21 +143,21 @@ def test_data_augmentation():
     
     # Simulate augmentations
     print("\nOriginal data shapes:")
-    print(f"  hand_pose: {sample['hand_pose'].shape}")
+    print(f"  hand_pose: {sample['mano_rotations'].shape}")
     print(f"  hand_verts: {sample['hand_verts'].shape}")
     
     # Add noise augmentation
     noise_scale = 0.01
-    noisy_pose = sample['hand_pose'] + torch.randn_like(sample['hand_pose']) * noise_scale
+    noisy_pose = sample['mano_rotations'] + torch.randn_like(sample['mano_rotations']) * noise_scale
     print(f"\nAdded Gaussian noise (scale={noise_scale})")
-    print(f"  Original pose std: {sample['hand_pose'].std():.4f}")
+    print(f"  Original pose std: {sample['mano_rotations'].std():.4f}")
     print(f"  Noisy pose std: {noisy_pose.std():.4f}")
     
     # Temporal subsampling
     subsample_rate = 2
-    subsampled_pose = sample['hand_pose'][::subsample_rate]
+    subsampled_pose = sample['mano_rotations'][::subsample_rate]
     print(f"\nTemporal subsampling (rate={subsample_rate})")
-    print(f"  Original length: {sample['hand_pose'].shape[0]}")
+    print(f"  Original length: {sample['mano_rotations'].shape[0]}")
     print(f"  Subsampled length: {subsampled_pose.shape[0]}")
     
     print("\n✓ Data augmentation test passed!")
@@ -200,7 +202,7 @@ def test_multi_gpu_loading():
         # Transfer to GPU
         device = torch.device(f"cuda:{i % num_gpus}")
         
-        hand_pose_gpu = batch['hand_pose'].to(device, non_blocking=True)
+        hand_pose_gpu = batch['mano_rotations'].to(device, non_blocking=True)
         object_pose_gpu = batch['object_pose'].to(device, non_blocking=True)
         
         print(f"Batch {i+1}: Loaded to {device}")

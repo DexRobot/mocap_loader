@@ -130,7 +130,7 @@ def main():
                     break
                 
                 # Extract data
-                hand_pose = batch['hand_pose'][:, 0, :]  # First timestep
+                hand_pose = batch['mano_rotations'][:, 0, :]  # First timestep
                 metadata = batch['metadata_tensors']
                 
                 print(f"\nBatch {i+1}:")

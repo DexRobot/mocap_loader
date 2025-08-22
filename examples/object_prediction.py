@@ -32,8 +32,8 @@ class ObjectTrajectoryPredictor(nn.Module):
         self.window_size = window_size
         self.future_steps = future_steps
         
-        # Input: hand pose (45) + trans (3) + rot (3) + object pose (6)
-        input_dim = 45 + 3 + 3 + 6  # = 57 per frame
+        # Input: mano rotations (15*3=45) + trans (3) + rot (3) + object pose (6)
+        input_dim = 15 * 3 + 3 + 3 + 6  # = 57 per frame
         
         # Temporal encoder using LSTM
         self.encoder = nn.LSTM(
@@ -54,20 +54,23 @@ class ObjectTrajectoryPredictor(nn.Module):
             nn.Linear(hidden_dim // 2, future_steps * 6)  # Predict position + rotation
         )
     
-    def forward(self, hand_pose, hand_trans, hand_rot, object_pose):
+    def forward(self, mano_rotations, mano_translation, mano_global_rotation, object_pose):
         """
         Args:
-            hand_pose: [B, window_size, 45]
-            hand_trans: [B, window_size, 3]
-            hand_rot: [B, window_size, 3]
+            mano_rotations: [B, window_size, 15, 3] MANO joint rotations
+            mano_translation: [B, window_size, 3]
+            mano_global_rotation: [B, window_size, 3]
             object_pose: [B, window_size, 6]
         Returns:
             predicted_object_trajectory: [B, future_steps, 6]
         """
-        B = hand_pose.shape[0]
+        B = mano_rotations.shape[0]
+        
+        # Flatten mano_rotations for concatenation: [B, window_size, 15, 3] -> [B, window_size, 45]
+        mano_rotations_flat = mano_rotations.view(B, self.window_size, -1)
         
         # Concatenate all features
-        features = torch.cat([hand_pose, hand_trans, hand_rot, object_pose], dim=-1)
+        features = torch.cat([mano_rotations_flat, mano_translation, mano_global_rotation, object_pose], dim=-1)
         
         # Encode temporal sequence
         lstm_out, (hidden, cell) = self.encoder(features)
@@ -92,15 +95,15 @@ def create_sliding_windows(batch, window_size=32, future_steps=16, stride=8):
     Returns:
         List of window dictionaries
     """
-    hand_pose = batch['hand_pose']
-    hand_trans = batch['hand_trans']
-    hand_rot = batch['hand_rot']
+    mano_rotations = batch['mano_rotations']
+    mano_translation = batch['mano_translation']
+    mano_global_rotation = batch['mano_global_rotation']
     object_pose = batch['object_pose']
     attention_mask = batch['attention_mask']
     
     windows = []
     
-    for b in range(hand_pose.shape[0]):
+    for b in range(mano_rotations.shape[0]):
         seq_len = batch['sequence_length'][b].item()
         
         # Create sliding windows with stride
@@ -109,9 +112,9 @@ def create_sliding_windows(batch, window_size=32, future_steps=16, stride=8):
             window_end = i + window_size + future_steps
             if window_end <= seq_len:
                 windows.append({
-                    'hand_pose': hand_pose[b, i:i+window_size],
-                    'hand_trans': hand_trans[b, i:i+window_size],
-                    'hand_rot': hand_rot[b, i:i+window_size],
+                    'mano_rotations': mano_rotations[b, i:i+window_size],
+                    'mano_translation': mano_translation[b, i:i+window_size],
+                    'mano_global_rotation': mano_global_rotation[b, i:i+window_size],
                     'object_pose': object_pose[b, i:i+window_size],
                     'target_object': object_pose[b, i+window_size:i+window_size+future_steps]
                 })
@@ -140,14 +143,14 @@ def train_epoch(model, dataloader, optimizer, criterion, device, window_size, fu
             window_batch = windows[i:i+window_batch_size]
             
             # Stack tensors
-            hand_pose = torch.stack([w['hand_pose'] for w in window_batch]).to(device)
-            hand_trans = torch.stack([w['hand_trans'] for w in window_batch]).to(device)
-            hand_rot = torch.stack([w['hand_rot'] for w in window_batch]).to(device)
+            mano_rotations = torch.stack([w['mano_rotations'] for w in window_batch]).to(device)
+            mano_translation = torch.stack([w['mano_translation'] for w in window_batch]).to(device)
+            mano_global_rotation = torch.stack([w['mano_global_rotation'] for w in window_batch]).to(device)
             object_pose = torch.stack([w['object_pose'] for w in window_batch]).to(device)
             target_object = torch.stack([w['target_object'] for w in window_batch]).to(device)
             
             # Forward pass
-            pred_object = model(hand_pose, hand_trans, hand_rot, object_pose)
+            pred_object = model(mano_rotations, mano_translation, mano_global_rotation, object_pose)
             
             # Compute loss
             loss = criterion(pred_object, target_object)
@@ -183,14 +186,14 @@ def validate(model, dataloader, criterion, device, window_size, future_steps):
             
             # Process all windows
             for window in windows:
-                hand_pose = window['hand_pose'].unsqueeze(0).to(device)
-                hand_trans = window['hand_trans'].unsqueeze(0).to(device)
-                hand_rot = window['hand_rot'].unsqueeze(0).to(device)
+                mano_rotations = window['mano_rotations'].unsqueeze(0).to(device)
+                mano_translation = window['mano_translation'].unsqueeze(0).to(device)
+                mano_global_rotation = window['mano_global_rotation'].unsqueeze(0).to(device)
                 object_pose = window['object_pose'].unsqueeze(0).to(device)
                 target_object = window['target_object'].unsqueeze(0).to(device)
                 
                 # Forward pass
-                pred_object = model(hand_pose, hand_trans, hand_rot, object_pose)
+                pred_object = model(mano_rotations, mano_translation, mano_global_rotation, object_pose)
                 
                 # Compute loss
                 loss = criterion(pred_object, target_object)
