@@ -47,7 +47,7 @@ base_path/
 {
     "verts": np.ndarray,           # [T, 778, 3] Hand vertices
     "joints": np.ndarray,          # [T, 21, 3] Hand joints
-    "obj_pose": np.ndarray,        # [T, 7] Object pose (pos + quat)
+    "obj_pose": np.ndarray,        # [T, 6] Object pose (pos + axis-angle)
     "raw_hand_data": {
         "pose": np.ndarray,        # [T, 48] MANO pose params
         "global_translation": np.ndarray,  # [T, 3]
@@ -85,7 +85,7 @@ class HandTrajectoryDataset(torch.utils.data.Dataset):
                 'hand_shape': Tensor[10],        # MANO shape parameters
                 'hand_trans': Tensor[T, 3],      # Global translation
                 'hand_rot': Tensor[T, 3],        # Global rotation
-                'object_pose': Tensor[T, 7],     # Position + quaternion
+                'object_pose': Tensor[T, 6],     # Position + axis-angle
                 'trajectory_id': str,            # Unique trajectory identifier
                 'metadata': Dict                 # Manipulation type, operator, etc.
             }

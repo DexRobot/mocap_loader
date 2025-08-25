@@ -23,7 +23,7 @@ def create_mock_trajectory(
         'mano_shape': torch.randn(sequence_length, 10),
         'mano_translation': torch.randn(sequence_length, 3),
         'mano_global_rotation': torch.randn(sequence_length, 3),
-        'object_pose': torch.randn(sequence_length, 7),
+        'object_pose': torch.randn(sequence_length, 6),  # 6D: position + axis-angle
         'attention_mask': torch.ones(sequence_length),
         'sequence_length': sequence_length,
         'trajectory_id': trajectory_id,
@@ -172,7 +172,7 @@ class TestRLTrajectoryBuffer:
         assert buffer.buffers['mano_shape'].shape == (num_envs, max_length, 10)
         assert buffer.buffers['mano_translation'].shape == (num_envs, max_length, 3)
         assert buffer.buffers['mano_global_rotation'].shape == (num_envs, max_length, 3)
-        assert buffer.buffers['object_pose'].shape == (num_envs, max_length, 7)
+        assert buffer.buffers['object_pose'].shape == (num_envs, max_length, 6)
         assert buffer.buffers['attention_mask'].shape == (num_envs, max_length)
         
         # Check tracking tensors
@@ -202,7 +202,7 @@ class TestRLTrajectoryBuffer:
         assert obs['mano_shape'].shape == (num_envs, 10)
         assert obs['mano_translation'].shape == (num_envs, 3)
         assert obs['mano_global_rotation'].shape == (num_envs, 3)
-        assert obs['object_pose'].shape == (num_envs, 7)
+        assert obs['object_pose'].shape == (num_envs, 6)
         assert obs['attention_mask'].shape == (num_envs,)
         
         # Test with metadata explicitly requested
@@ -405,7 +405,7 @@ class TestRLTrajectoryBuffer:
         assert dones.device.type == "cuda"
     
     def test_variable_object_pose_dimensions(self, mock_dataset):
-        """Test that buffer enforces 7D object poses."""
+        """Test that buffer works correctly with 6D object poses."""
         # Modify dataset to return 6D object poses
         class MockDataset6D(HandTrajectoryDataset):
             def __init__(self, base_dataset):
@@ -454,14 +454,20 @@ class TestRLTrajectoryBuffer:
         
         dataset_6d = MockDataset6D(mock_dataset)
         
-        # Should fail fast with 6D poses at initialization
-        with pytest.raises(RuntimeError, match="object_pose must be 7D quaternion"):
+        # Should work fine with 6D poses (our new standard format)
+        # Note: This test was previously expecting failure, but now 6D is correct
+        try:
             buffer = RLTrajectoryBuffer(
                 dataset=dataset_6d,
                 num_envs=8,
                 device="cpu",
                 verbose=False
             )
+            # Test that buffer works correctly with 6D object pose
+            obs, done = buffer.step()
+            assert obs['object_pose'].shape[-1] == 6, f"Expected 6D object pose, got {obs['object_pose'].shape[-1]}D"
+        except Exception as e:
+            pytest.fail(f"6D object pose should work correctly, but got error: {e}")
     
     def test_empty_reset(self, rl_buffer):
         """Test resetting with empty environment list."""

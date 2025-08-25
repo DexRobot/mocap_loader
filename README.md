@@ -37,7 +37,7 @@ for batch in dataloader:
     mano_shape = batch['mano_shape']              # [B, T, 10] Shape params
     mano_translation = batch['mano_translation']  # [B, T, 3] Translation
     mano_global_rotation = batch['mano_global_rotation']  # [B, T, 3] Global rotation
-    object_pose = batch['object_pose']            # [B, T, 6/7] Object pose
+    object_pose = batch['object_pose']            # [B, T, 6] Object pose (position + axis-angle)
     attention_mask = batch['attention_mask']      # [B, T] Binary mask
     
     # If you need to feed to MANO model (expects flat format):
@@ -65,7 +65,7 @@ base_path/
 Each `.npy` file contains a dictionary with:
 - `verts`: `[T, 778, 3]` - Hand vertices
 - `joints`: `[T, 21, 3]` - Hand joints
-- `obj_pose`: `[T, 6/7]` - Object pose (position + rotation)
+- `obj_pose`: `[T, 6]` - Object pose (position + axis-angle rotation)
 - `raw_hand_data`: Dictionary containing:
   - `pose`: `[T, 45/48]` - MANO pose parameters (raw flat format)
   - `global_translation`: `[T, 3]` - Global translation
@@ -80,7 +80,7 @@ The dataset returns tensors with the following structure:
 - `mano_shape`: `[T, 10]` - MANO shape parameters
 - `mano_translation`: `[T, 3]` - Global translation
 - `mano_global_rotation`: `[T, 3]` - Global rotation (axis-angle)
-- `object_pose`: `[T, 6/7]` - Object pose
+- `object_pose`: `[T, 6]` - Object pose (position + axis-angle rotation)
 - `attention_mask`: `[T]` - Binary mask for valid frames
 
 Note: The `mano_rotations` are reshaped from the raw flat format `[T, 45]` to structured format `[T, 15, 3]` for clarity. When feeding to MANO model, flatten back using `.view(B, T, -1)`.
@@ -123,7 +123,7 @@ for step in range(num_steps):
     # Use observations with your policy
     hand_pose = obs['hand_pose']      # [1024, 48]
     hand_trans = obs['hand_trans']    # [1024, 3] 
-    object_pose = obs['object_pose']  # [1024, 7]
+    object_pose = obs['object_pose']  # [1024, 6]
 ```
 
 ## Testing

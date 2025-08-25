@@ -76,7 +76,7 @@ def new_style_loading():
     hand_pose = sample['mano_rotations']  # MANO pose parameters
     hand_trans = sample['mano_translation']  # Global translation
     hand_rot = sample['mano_global_rotation']  # Global rotation (axis-angle)
-    object_pose = sample['object_pose']  # Object pose
+    object_pose = sample['object_pose']  # Object pose (position + axis-angle)
     
     # Convert to quaternions if needed (replaces get_hand_wrist_trajectory)
     hand_quat = axis_angle_to_quaternion(hand_rot)

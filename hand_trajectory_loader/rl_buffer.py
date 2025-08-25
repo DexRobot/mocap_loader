@@ -33,7 +33,7 @@ class RLTrajectoryBuffer:
         'mano_shape': {'dims': 10, 'dtype': torch.float32},
         'mano_translation': {'dims': 3, 'dtype': torch.float32},
         'mano_global_rotation': {'dims': 3, 'dtype': torch.float32},
-        'object_pose': {'dims': 7, 'dtype': torch.float32},
+        'object_pose': {'dims': 6, 'dtype': torch.float32},  # Position + axis-angle
         'attention_mask': {'dims': None, 'dtype': torch.float32},  # 1D, no feature dim
         # Metadata fields (1D tensors, no trajectory dimension)
         'metadata_operator_id': {'dims': None, 'dtype': torch.long},
@@ -205,10 +205,10 @@ class RLTrajectoryBuffer:
                 
                 # Validate expected shapes - fail fast on unexpected data
                 if field_name == 'object_pose':
-                    if traj_data.shape[-1] != 7:
+                    if traj_data.shape[-1] != 6:
                         raise RuntimeError(
-                            f"object_pose must be 7D quaternion format at this stage. "
-                            f"Got shape {traj_data.shape}. Data should be converted during loading."
+                            f"object_pose must be 6D (position + axis-angle). "
+                            f"Got shape {traj_data.shape}."
                         )
                 
                 batch_data[field_name][i, :length] = traj_data
@@ -250,7 +250,7 @@ class RLTrajectoryBuffer:
             - mano_shape: [N, 10] MANO shape parameters
             - mano_translation: [N, 3] Global translation
             - mano_global_rotation: [N, 3] Global rotation
-            - object_pose: [N, 7] Object pose (position + quaternion)
+            - object_pose: [N, 6] Object pose (position + axis-angle)
             - attention_mask: [N] Binary mask for valid data
             
             If include_metadata is True, also includes:

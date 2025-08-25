@@ -16,7 +16,7 @@ from hand_trajectory_loader import HandTrajectoryDataset, create_dataloader
 class SimpleHandModel(nn.Module):
     """Simple model for testing the data pipeline."""
     
-    def __init__(self, input_dim=45, hidden_dim=128, output_dim=7):
+    def __init__(self, input_dim=45, hidden_dim=128, output_dim=6):
         super().__init__()
         self.fc1 = nn.Linear(input_dim, hidden_dim)
         self.fc2 = nn.Linear(hidden_dim, hidden_dim)
@@ -30,7 +30,7 @@ class SimpleHandModel(nn.Module):
             x: Input tensor [B, T, 45] (hand pose)
             
         Returns:
-            Output tensor [B, T, 7] (predicted object pose as quaternion)
+            Output tensor [B, T, 6] (predicted object pose as position + axis-angle)
         """
         batch_size, seq_len, _ = x.shape
         x = x.reshape(-1, x.shape[-1])  # Flatten batch and sequence
