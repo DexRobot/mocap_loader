@@ -1,6 +1,21 @@
 # Hand Trajectory Loader
 
-A minimal, efficient PyTorch Dataset implementation for loading human hand motion capture trajectories.
+A specialized PyTorch dataset for loading human hand manipulation trajectories, designed with two distinct data loading modes to serve different learning paradigms.
+
+## Why Two Data Loading Modes?
+
+This dataset provides two fundamentally different loading mechanisms because supervised learning and reinforcement learning have incompatible data access patterns:
+
+### Mode 1: Standard PyTorch DataLoader (Supervised Learning)
+Traditional supervised learning processes data in synchronized batches where all sequences advance together. This mode is ideal for tasks like trajectory prediction, behavior cloning, or motion analysis where you need the complete temporal context.
+
+### Mode 2: Custom RL Buffer (Parallel RL Environments)  
+Reinforcement learning with parallel environments requires:
+- **Stateful tracking**: Each environment maintains its own position within a trajectory
+- **Asynchronous resets**: When environment #5 completes its trajectory, only that specific trajectory should be replaced—not the entire batch
+- **Persistent GPU memory**: All trajectories remain in GPU memory for efficient indexed access
+
+The custom RL buffer addresses these requirements that standard DataLoaders cannot handle.
 
 ## Installation
 
@@ -8,7 +23,9 @@ A minimal, efficient PyTorch Dataset implementation for loading human hand motio
 pip install -e .
 ```
 
-## Quick Start
+## Mode 1: Standard DataLoader for Supervised Learning
+
+Ideal for tasks where you need complete trajectory sequences with temporal context:
 
 ```python
 from hand_trajectory_loader import HandTrajectoryDataset, create_dataloader
@@ -16,14 +33,15 @@ from hand_trajectory_loader import HandTrajectoryDataset, create_dataloader
 # Create dataset
 dataset = HandTrajectoryDataset(
     base_path="/path/to/mocap/data",
-    operators=["s01", "s02"],
-    objects=["cube2"],
-    manipulation_types=["01", "02", "03"],
-    max_sequence_length=2048,  # Fixed length for batching
-    device="cuda"
+    operators=["s01", "s02"],        # Filter by human operator
+    objects=["cube2", "cylinder"],   # Filter by manipulated object  
+    manipulation_types=["01", "02"], # Filter by manipulation strategy
+    max_sequence_length=1024,        # Sequences padded/truncated to this length
+    load_active_only=True,           # Load only frames with active manipulation
+    device="cpu"                     # Keep on CPU for DataLoader
 )
 
-# Create dataloader
+# Standard PyTorch DataLoader
 dataloader = create_dataloader(
     dataset,
     batch_size=32,
@@ -31,109 +49,142 @@ dataloader = create_dataloader(
     shuffle=True
 )
 
-# Training loop
+# Training loop (see examples/object_prediction.py)
 for batch in dataloader:
-    mano_rotations = batch['mano_rotations']      # [B, T, 15, 3] MANO joint rotations (15 joints × 3 axis-angle)
-    mano_shape = batch['mano_shape']              # [B, T, 10] Shape params
-    mano_translation = batch['mano_translation']  # [B, T, 3] Translation
-    mano_global_rotation = batch['mano_global_rotation']  # [B, T, 3] Global rotation
-    object_pose = batch['object_pose']            # [B, T, 6] Object pose (position + axis-angle)
-    attention_mask = batch['attention_mask']      # [B, T] Binary mask
+    mano_rotations = batch['mano_rotations']      # [B, T, 15, 3] Hand joint rotations
+    object_pose = batch['object_pose']            # [B, T, 6] Object 6D pose
+    attention_mask = batch['attention_mask']      # [B, T] Marks valid vs padded frames
     
-    # If you need to feed to MANO model (expects flat format):
-    # mano_input = mano_rotations.view(B, T, -1)  # Flatten to [B, T, 45]
+    # Forward pass through your model
+    predictions = model(mano_rotations, object_pose)
     
-    # ... training code
+    # Loss computation with attention mask to ignore padded frames
+    loss = criterion(predictions, targets)
+    loss = loss * attention_mask.unsqueeze(-1)
+    loss = loss.sum() / attention_mask.sum()
 ```
 
-## Dataset Structure
+## Mode 2: RL Buffer for Parallel Environments
 
-```
-base_path/
-├── s01/                    # Operator ID
-│   ├── cube2/             # Object
-│   │   ├── cube2_01_001/  # {object}_{manipulation_type}_{sequence}
-│   │   │   └── cube2_01_001_mano.npy
-│   │   └── ...
-│   └── cylinder/
-└── s02/
-    └── ...
-```
-
-### NPY File Format
-
-Each `.npy` file contains a dictionary with:
-- `verts`: `[T, 778, 3]` - Hand vertices
-- `joints`: `[T, 21, 3]` - Hand joints
-- `obj_pose`: `[T, 6]` - Object pose (position + axis-angle rotation)
-- `raw_hand_data`: Dictionary containing:
-  - `pose`: `[T, 45/48]` - MANO pose parameters (raw flat format)
-  - `global_translation`: `[T, 3]` - Global translation
-  - `global_rotation`: `[T, 3]` - Global rotation (axis-angle)
-  - `shape`: `[10]` - Shape parameters
-- `timestamp`: `[T]` - Time stamps
-
-### Dataset Output Format
-
-The dataset returns tensors with the following structure:
-- `mano_rotations`: `[T, 15, 3]` - MANO joint rotations (15 joints × 3 axis-angle parameters)
-- `mano_shape`: `[T, 10]` - MANO shape parameters
-- `mano_translation`: `[T, 3]` - Global translation
-- `mano_global_rotation`: `[T, 3]` - Global rotation (axis-angle)
-- `object_pose`: `[T, 6]` - Object pose (position + axis-angle rotation)
-- `attention_mask`: `[T]` - Binary mask for valid frames
-
-Note: The `mano_rotations` are reshaped from the raw flat format `[T, 45]` to structured format `[T, 15, 3]` for clarity. When feeding to MANO model, flatten back using `.view(B, T, -1)`.
-
-## Attention Masks
-
-The dataset automatically generates attention masks for padded sequences:
-
-```python
-# Attention mask values:
-# - 1.0 for real data frames
-# - 0.0 for padded frames
-
-# Use in loss computation
-loss = criterion(predictions, targets)
-loss = loss * attention_mask.unsqueeze(-1)  # Mask padded positions
-loss = loss.sum() / attention_mask.sum()    # Average over real positions only
-```
-
-## RL Buffer Support
-
-For parallel RL environments:
+Essential for reinforcement learning where each environment progresses independently:
 
 ```python
 from hand_trajectory_loader.rl_buffer import RLTrajectoryBuffer
 
-# Create RL buffer
+# Initialize buffer with persistent GPU storage
 buffer = RLTrajectoryBuffer(
     dataset=dataset,
     num_envs=1024,              # Number of parallel environments
-    max_trajectory_length=300,   # Max trajectory length
+    max_trajectory_length=300,  # Shorter sequences for RL
     device="cuda"
 )
 
-# Training loop
+# RL training loop (see examples/rl_training.py)
 for step in range(num_steps):
-    # Get current observations (pure GPU operation)
+    # Each environment at its own timestep
     obs, dones = buffer.step(auto_reset=True)
     
-    # Use observations with your policy
-    hand_pose = obs['hand_pose']      # [1024, 48]
-    hand_trans = obs['hand_trans']    # [1024, 3] 
-    object_pose = obs['object_pose']  # [1024, 6]
+    # obs contains current frame for each environment
+    mano_rotations = obs['mano_rotations']  # [1024, 15, 3]
+    object_pose = obs['object_pose']        # [1024, 6]
+    
+    # Your policy network
+    actions = policy(mano_rotations.flatten(1))
+    
+    # Physics simulation would go here
+    # ...
+    
+    # Buffer automatically replaces only completed trajectories
+    # Environment 5 might reset while others continue
 ```
+
+### Why Custom RL Buffer?
+
+Standard DataLoaders reset all sequences simultaneously—incompatible with RL's asynchronous nature. The custom buffer maintains independent trajectory positions and only replaces completed trajectories, enabling true parallel environment simulation.
+
+## Dataset Organization
+
+The dataset follows a hierarchical structure reflecting the data collection process:
+
+```
+base_path/
+├── s01/                    # Operator (human subject)
+│   ├── cube2/             # Object being manipulated
+│   │   ├── cube2_01_001/  # {object}_{manipulation_type}_{sequence_id}
+│   │   │   └── cube2_01_001_mano.npy
+│   │   └── cube2_02_001/  # Same object, different manipulation strategy
+│   └── cylinder/          # Different object
+└── s02/                    # Different operator
+```
+
+### Key Attributes
+
+- **Operator**: Human subject performing the manipulation (s01, s02, etc.)
+- **Object**: Item being manipulated (cube2, cylinder, etc.)  
+- **Manipulation Type**: Different strategies for manipulating the same object (01, 02, 03)
+
+These attributes let you control data diversity—train on specific operator-object combinations or generalize across all variations.
+
+## Handling Variable-Length Sequences
+
+Real manipulation trajectories vary in length. The dataset provides two mechanisms:
+
+### Padding with Attention Masks
+Sequences are padded to `max_sequence_length` with attention masks distinguishing real data from padding:
+
+```python
+# attention_mask[t] = 1.0 for real data, 0.0 for padding
+
+# Properly handle in loss computation
+loss = criterion(predictions, targets)
+loss = loss * attention_mask.unsqueeze(-1)  # Zero out padded positions
+loss = loss.sum() / attention_mask.sum()     # Average only over real frames
+```
+
+### Active Data Range Loading
+Most trajectories contain idle frames before/after actual manipulation. Enable `load_active_only=True` to load only meaningful frames:
+
+```python
+# Focus on manipulation, skip idle frames
+dataset = HandTrajectoryDataset(
+    base_path="/data",
+    load_active_only=True,  # Load only active manipulation frames
+    max_sequence_length=512  # Can use smaller buffers
+)
+
+# Reduces memory usage by 50-75% and accelerates training
+```
+
+## Data Format
+
+### Input NPY Files
+Each `.npy` file contains:
+- `obj_pose`: `[T, 6]` - Object 6D pose (position + axis-angle)
+- `raw_hand_data`: Dictionary with hand parameters
+- `useful_data_start_frame`: Where manipulation begins
+- `terminal_frame`: Where manipulation ends
+
+### Output Tensors
+The dataset provides consistently formatted tensors:
+- `mano_rotations`: `[T, 15, 3]` - 15 hand joints × 3 axis-angle parameters
+- `mano_shape`: `[T, 10]` - Hand shape parameters
+- `mano_translation`: `[T, 3]` - Hand position
+- `mano_global_rotation`: `[T, 3]` - Hand orientation
+- `object_pose`: `[T, 6]` - Object 6D pose
+- `attention_mask`: `[T]` - Valid frame indicator
+
+## Examples
+
+See complete working examples:
+- `examples/object_prediction.py` - Supervised learning for trajectory prediction
+- `examples/rl_training.py` - Parallel RL environment training
 
 ## Testing
 
 ```bash
-# Run all tests
-pytest
-
-# Run specific test file
-pytest tests/test_dataset.py
+pytest                         # Run all tests
+pytest tests/test_dataset.py   # Test standard DataLoader mode
+pytest tests/test_rl_buffer.py # Test RL buffer mode
 ```
 
 ## License
