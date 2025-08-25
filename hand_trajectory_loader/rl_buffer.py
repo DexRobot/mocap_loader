@@ -97,6 +97,16 @@ class RLTrajectoryBuffer:
         """Get the shape of mano rotations parameters."""
         return self.field_configs['mano_rotations']['dims']
     
+    @property
+    def hand_pose_dim(self) -> int:
+        """Get the flattened dimension of hand pose (mano_rotations).
+        
+        Returns:
+            int: 45 (15 joints × 3 axis-angle parameters)
+        """
+        shape = self.mano_rotations_shape
+        return shape[0] * shape[1]  # 15 * 3 = 45
+    
     def _init_buffers(self):
         """Initialize all trajectory buffers based on field configuration."""
         for field_name, config in self.field_configs.items():

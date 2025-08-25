@@ -106,11 +106,13 @@ def simulate_rl_training(args):
                       f"traj_len={metadata['trajectory_length'][env_idx].item()}")
         
         # Get hand pose for policy input
-        hand_pose = obs['mano_rotations']  # [num_envs, hand_pose_dim]
+        hand_pose = obs['mano_rotations']  # [num_envs, 15, 3]
+        # Flatten for neural network input
+        hand_pose_flat = hand_pose.reshape(hand_pose.shape[0], -1)  # [num_envs, 45]
         
         # Compute actions using policy
         with torch.no_grad():
-            actions = policy(hand_pose)  # [num_envs, 20]
+            actions = policy(hand_pose_flat)  # [num_envs, 20]
         
         # In a real scenario, you would:
         # 1. Apply actions to physics simulation
