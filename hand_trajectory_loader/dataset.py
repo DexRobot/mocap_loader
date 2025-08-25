@@ -22,8 +22,9 @@ class HandTrajectoryDataset(Dataset):
         operators: Optional[List[str]] = None,
         objects: Optional[List[str]] = None,
         manipulation_types: Optional[List[str]] = None,
-        max_sequence_length: int = 2048,
+        max_sequence_length: int = 1024,
         include_suffix_files: bool = True,
+        load_active_only: bool = True,
         device: str = "cpu",
         cache_size: int = 8192,
         verbose: bool = True,
@@ -36,8 +37,9 @@ class HandTrajectoryDataset(Dataset):
             objects: List of objects (e.g., ["cube2", "cylinder"]). If None, auto-discover
             manipulation_types: List of manipulation types (e.g., ["01", "02", "03"]). If None, auto-discover
             max_sequence_length: Fixed output sequence length. Trajectories will be
-                truncated or padded to this length. Default: 2048 (covers ~99% of data)
+                truncated or padded to this length. Default: 1024 (reduced from 2048)
             include_suffix_files: Whether to include files with letter suffixes
+            load_active_only: Whether to load only active manipulation frames. Default: True
             device: PyTorch device for tensors
             cache_size: Maximum number of trajectories to cache in memory (default: 8192, ~71GB RAM for full dataset)
             verbose: Whether to print detailed information during initialization
@@ -48,6 +50,7 @@ class HandTrajectoryDataset(Dataset):
         self.manipulation_types = manipulation_types
         self.max_sequence_length = max_sequence_length
         self.include_suffix_files = include_suffix_files
+        self.load_active_only = load_active_only
         self.device = device
         self.cache_size = cache_size
         self.verbose = verbose
@@ -199,6 +202,7 @@ class HandTrajectoryDataset(Dataset):
         self.trajectory_lengths = torch.full((num_trajs,), -1, dtype=torch.long)
         self.active_start_frames = torch.full((num_trajs,), -1, dtype=torch.long)
         self.active_end_frames = torch.full((num_trajs,), -1, dtype=torch.long)
+        self.frame_offsets = torch.zeros(num_trajs, dtype=torch.long)
         
         # Fill metadata tensors (except trajectory_lengths which will be loaded lazily)
         for idx, info in enumerate(self.trajectory_info):
@@ -269,24 +273,62 @@ class HandTrajectoryDataset(Dataset):
         """
         raw_data = data['raw_data']
         num_frames = data['num_frames']
+        frame_offset = 0
         
-        # Extract MANO parameters
-        mano_pose_flat = raw_data['raw_hand_data']['pose']  # [T, 45] or [T, 48]
-        mano_translation = raw_data['raw_hand_data']['global_translation']  # [T, 3]
-        mano_global_rotation = raw_data['raw_hand_data']['global_rotation']  # [T, 3]
-        
-        # Handle shape parameters (might be static or per-frame)
-        if 'shape' in raw_data['raw_hand_data']:
-            mano_shape = raw_data['raw_hand_data']['shape']
-            if mano_shape.ndim == 1:
-                # Static shape, expand to all frames
-                mano_shape = np.tile(mano_shape[np.newaxis, :], (num_frames, 1))
+        # Determine frame range to load
+        if self.load_active_only and data['has_useful_frame_info']:
+            # Load only active range
+            start_frame = raw_data['useful_data_start_frame']
+            end_frame = raw_data['terminal_frame'] + 1  # +1 to include terminal frame
+            frame_offset = start_frame
+            
+            # Slice all data arrays to active range
+            mano_pose_flat = raw_data['raw_hand_data']['pose'][start_frame:end_frame]
+            mano_translation = raw_data['raw_hand_data']['global_translation'][start_frame:end_frame]
+            mano_global_rotation = raw_data['raw_hand_data']['global_rotation'][start_frame:end_frame]
+            object_pose = raw_data['obj_pose'][start_frame:end_frame]
+            
+            # Handle shape parameters
+            if 'shape' in raw_data['raw_hand_data']:
+                mano_shape = raw_data['raw_hand_data']['shape']
+                if mano_shape.ndim == 1:
+                    # Static shape, expand to active frames
+                    active_frames = end_frame - start_frame
+                    mano_shape = np.tile(mano_shape[np.newaxis, :], (active_frames, 1))
+                else:
+                    # Per-frame shape, slice to active range
+                    mano_shape = mano_shape[start_frame:end_frame]
+            else:
+                active_frames = end_frame - start_frame
+                mano_shape = np.zeros((active_frames, 10))
+            
+            # Update num_frames to reflect active range
+            num_frames = end_frame - start_frame
+            
+            # Also slice optional data if present
+            if 'verts' in raw_data:
+                raw_data = raw_data.copy()  # Don't modify original
+                raw_data['verts'] = raw_data['verts'][start_frame:end_frame]
+            if 'joints' in raw_data:
+                if 'verts' not in raw_data:  # Only copy if not already copied
+                    raw_data = raw_data.copy()
+                raw_data['joints'] = raw_data['joints'][start_frame:end_frame]
         else:
-            # Default shape parameters if not provided
-            mano_shape = np.zeros((num_frames, 10))
-        
-        # Extract object pose in 6D format (position + axis-angle)
-        object_pose = raw_data['obj_pose']  # [T, 6]
+            # Load full trajectory (original behavior)
+            mano_pose_flat = raw_data['raw_hand_data']['pose']  # [T, 45] or [T, 48]
+            mano_translation = raw_data['raw_hand_data']['global_translation']  # [T, 3]
+            mano_global_rotation = raw_data['raw_hand_data']['global_rotation']  # [T, 3]
+            object_pose = raw_data['obj_pose']  # [T, 6]
+            
+            # Handle shape parameters (might be static or per-frame)
+            if 'shape' in raw_data['raw_hand_data']:
+                mano_shape = raw_data['raw_hand_data']['shape']
+                if mano_shape.ndim == 1:
+                    # Static shape, expand to all frames
+                    mano_shape = np.tile(mano_shape[np.newaxis, :], (num_frames, 1))
+            else:
+                # Default shape parameters if not provided
+                mano_shape = np.zeros((num_frames, 10))
         
         # Validate format
         if object_pose.shape[-1] != 6:
@@ -351,10 +393,19 @@ class HandTrajectoryDataset(Dataset):
                 joints = np.pad(joints, ((0, pad_length), (0, 0), (0, 0)), mode='constant')
             result['hand_joints'] = torch.from_numpy(joints).float()
         
-        # Add active frame range if available (where object manipulation is happening)
+        # Add active frame range and frame offset
+        result['frame_offset'] = frame_offset
         if data['has_useful_frame_info']:
-            result['active_start_frame'] = raw_data['useful_data_start_frame']
-            result['active_end_frame'] = raw_data['terminal_frame']
+            # Adjust active frames to match tensor indices when using active loading
+            if self.load_active_only and frame_offset > 0:
+                result['active_start_frame'] = 0  # Active data starts at beginning of tensor
+                result['active_end_frame'] = min(
+                    raw_data['terminal_frame'] - frame_offset,
+                    actual_length - 1
+                )
+            else:
+                result['active_start_frame'] = raw_data['useful_data_start_frame']
+                result['active_end_frame'] = raw_data['terminal_frame']
         
         # Move to device if not CPU
         if self.device != "cpu":
@@ -392,23 +443,23 @@ class HandTrajectoryDataset(Dataset):
         # Load trajectory (cached)
         data = self._load_trajectory_cached(str(traj_path))
         
+        # Process into tensors
+        processed = self._process_trajectory(data)
+        
         # Update trajectory length and active range if not yet loaded (lazy loading)
         if self.trajectory_lengths[idx] == -1:
-            self.trajectory_lengths[idx] = min(data['num_frames'], self.max_sequence_length)
+            self.trajectory_lengths[idx] = processed['sequence_length']
+            self.frame_offsets[idx] = processed['frame_offset']
             
             # Load active frame range if available
             if data['has_useful_frame_info']:
-                raw_data = data['raw_data']
-                # Store the actual frame numbers (not clipped to max_sequence_length)
-                self.active_start_frames[idx] = raw_data['useful_data_start_frame']
-                self.active_end_frames[idx] = raw_data['terminal_frame']
+                # Store the adjusted frame numbers for tensor indices
+                self.active_start_frames[idx] = processed.get('active_start_frame', 0)
+                self.active_end_frames[idx] = processed.get('active_end_frame', processed['sequence_length'] - 1)
             else:
                 # Use 0 and trajectory length as defaults if not available
                 self.active_start_frames[idx] = 0
-                self.active_end_frames[idx] = data['num_frames'] - 1
-        
-        # Process into tensors
-        processed = self._process_trajectory(data)
+                self.active_end_frames[idx] = processed['sequence_length'] - 1
         
         # Add metadata
         processed['trajectory_id'] = traj_info['trajectory_name']
@@ -428,6 +479,7 @@ class HandTrajectoryDataset(Dataset):
             'trajectory_length': self.trajectory_lengths[idx],
             'active_start_frame': self.active_start_frames[idx],
             'active_end_frame': self.active_end_frames[idx],
+            'frame_offset': self.frame_offsets[idx],
         }
         
         return processed
@@ -488,6 +540,7 @@ class HandTrajectoryDataset(Dataset):
                 - trajectory_lengths: [N] tensor of trajectory lengths
                 - active_start_frames: [N] tensor of active data start frames
                 - active_end_frames: [N] tensor of active data end frames
+                - frame_offsets: [N] tensor of frame offsets when using active loading
         """
         if isinstance(indices, list):
             indices = torch.tensor(indices, dtype=torch.long)
@@ -503,17 +556,20 @@ class HandTrajectoryDataset(Dataset):
                 idx_int = idx.item()
                 traj_path = self.trajectory_paths[idx_int]
                 data = self._load_trajectory_cached(str(traj_path))
-                self.trajectory_lengths[idx_int] = min(data['num_frames'], self.max_sequence_length)
+                
+                # Process to get accurate metadata with active loading
+                processed = self._process_trajectory(data)
+                self.trajectory_lengths[idx_int] = processed['sequence_length']
+                self.frame_offsets[idx_int] = processed['frame_offset']
                 
                 # Load active frame range if available
                 if data['has_useful_frame_info']:
-                    raw_data = data['raw_data']
-                    self.active_start_frames[idx_int] = raw_data['useful_data_start_frame']
-                    self.active_end_frames[idx_int] = raw_data['terminal_frame']
+                    self.active_start_frames[idx_int] = processed.get('active_start_frame', 0)
+                    self.active_end_frames[idx_int] = processed.get('active_end_frame', processed['sequence_length'] - 1)
                 else:
                     # Use 0 and trajectory length as defaults if not available
                     self.active_start_frames[idx_int] = 0
-                    self.active_end_frames[idx_int] = data['num_frames'] - 1
+                    self.active_end_frames[idx_int] = processed['sequence_length'] - 1
         
         return {
             'operator_ids': self.operator_ids[indices],
@@ -522,4 +578,5 @@ class HandTrajectoryDataset(Dataset):
             'trajectory_lengths': self.trajectory_lengths[indices],
             'active_start_frames': self.active_start_frames[indices],
             'active_end_frames': self.active_end_frames[indices],
+            'frame_offsets': self.frame_offsets[indices],
         }

@@ -225,17 +225,17 @@ def test_attention_mask(create_mock_dataset):
     # Test with default max sequence length
     dataset_default = HandTrajectoryDataset(
         base_path=str(base_path),
-        # Uses default max_sequence_length=2048
+        # Uses default max_sequence_length=1024 (changed from 2048)
     )
     sample = dataset_default[0]
     
     # Check attention mask for default length
     assert 'attention_mask' in sample
-    assert sample['attention_mask'].shape[0] == 2048
+    assert sample['attention_mask'].shape[0] == 1024
     # First actual_length values should be 1.0
     actual_length = sample['sequence_length']
     assert torch.all(sample['attention_mask'][:actual_length] == 1.0)
-    if actual_length < 2048:
+    if actual_length < 1024:
         assert torch.all(sample['attention_mask'][actual_length:] == 0.0)
     
     # Test truncation case
