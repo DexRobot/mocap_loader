@@ -6,6 +6,7 @@ predicting future object motion based on past hand manipulation.
 """
 
 import argparse
+import os
 from pathlib import Path
 import numpy as np
 
@@ -207,8 +208,8 @@ def validate(model, dataloader, criterion, device, window_size, future_steps):
 def main():
     parser = argparse.ArgumentParser(description='Train object trajectory predictor')
     parser.add_argument('--data-path', type=str, 
-                        required=True,
-                        help='Path to mocap data directory (required)')
+                        default=None,
+                        help='Path to mocap data directory (defaults to MANO_DATASET_PATH env var)')
     parser.add_argument('--batch-size', type=int, default=8,
                         help='Batch size for training')
     parser.add_argument('--num-epochs', type=int, default=20,
@@ -220,7 +221,7 @@ def main():
     parser.add_argument('--future-steps', type=int, default=16,
                         help='Number of future frames to predict')
     parser.add_argument('--max-sequence-length', type=int, default=1536,
-                        help='Maximum sequence length (default: 1536, covers ~95%)')
+                        help='Maximum sequence length (default: 1536, covers ~95%%)')
     args = parser.parse_args()
     
     # Configuration
@@ -228,16 +229,27 @@ def main():
     print(f"Using device: {device}")
     
     # Check data path
-    base_path = Path(args.data_path)
-    if not base_path.exists():
-        print(f"Error: Data path does not exist: {base_path}")
-        print("Please provide a valid data path")
-        return
+    if args.data_path:
+        base_path = Path(args.data_path)
+        if not base_path.exists():
+            print(f"Error: Data path does not exist: {base_path}")
+            return
+        base_path_str = str(base_path)
+    else:
+        # Try to use environment variable
+        base_path_str = os.environ.get('MANO_DATASET_PATH')
+        if base_path_str:
+            print(f"Using MANO_DATASET_PATH environment variable: {base_path_str}")
+        else:
+            print("Error: No data path provided. Either:")
+            print("  1. Set MANO_DATASET_PATH environment variable")
+            print("  2. Use --data-path argument")
+            return
     
     # Create dataset
     print("\nLoading dataset...")
     dataset = HandTrajectoryDataset(
-        base_path=str(base_path),
+        base_path=base_path_str,
         operators=["s02"],  # Use s02 which has most data
         objects=["cube2"],  # Focus on one object type
         manipulation_types=["01", "02", "03"],

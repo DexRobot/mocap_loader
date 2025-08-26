@@ -1,4 +1,5 @@
 import functools
+import os
 import re
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Any
@@ -18,7 +19,7 @@ class HandTrajectoryDataset(Dataset):
     
     def __init__(
         self,
-        base_path: str,
+        base_path: Optional[str] = None,
         operators: Optional[List[str]] = None,
         objects: Optional[List[str]] = None,
         manipulation_types: Optional[List[str]] = None,
@@ -32,7 +33,8 @@ class HandTrajectoryDataset(Dataset):
         """Initialize MANO trajectory dataset.
         
         Args:
-            base_path: Base path to mocap data directory
+            base_path: Base path to mocap data directory. If None, will try to use
+                the MANO_DATASET_PATH environment variable
             operators: List of operator IDs (e.g., ["s01", "s02"]). If None, auto-discover
             objects: List of objects (e.g., ["cube2", "cylinder"]). If None, auto-discover
             manipulation_types: List of manipulation types (e.g., ["01", "02", "03"]). If None, auto-discover
@@ -44,6 +46,17 @@ class HandTrajectoryDataset(Dataset):
             cache_size: Maximum number of trajectories to cache in memory (default: 8192, ~71GB RAM for full dataset)
             verbose: Whether to print detailed information during initialization
         """
+        # Determine base path
+        if base_path is None:
+            base_path = os.environ.get('MANO_DATASET_PATH')
+            if base_path is None:
+                raise ValueError(
+                    "base_path not provided and MANO_DATASET_PATH environment variable not set. "
+                    "Please either pass base_path parameter or set MANO_DATASET_PATH environment variable."
+                )
+            if verbose:
+                print(f"Using MANO_DATASET_PATH environment variable: {base_path}")
+        
         self.base_path = Path(base_path)
         self.operators = operators
         self.objects = objects

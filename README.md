@@ -23,6 +23,24 @@ The custom RL buffer addresses these requirements that standard DataLoaders cann
 pip install -e .
 ```
 
+## Configuration
+
+### Dataset Path
+
+The dataset path can be configured in two ways:
+
+1. **Environment Variable (Recommended)**: Set the `MANO_DATASET_PATH` environment variable:
+   ```bash
+   export MANO_DATASET_PATH=/path/to/mocap/data
+   ```
+   
+2. **Direct Parameter**: Pass the path directly when creating the dataset:
+   ```python
+   dataset = HandTrajectoryDataset(base_path="/path/to/mocap/data")
+   ```
+
+If both are provided, the direct parameter takes precedence.
+
 ## Mode 1: Standard DataLoader for Supervised Learning
 
 Ideal for tasks where you need complete trajectory sequences with temporal context:
@@ -30,9 +48,9 @@ Ideal for tasks where you need complete trajectory sequences with temporal conte
 ```python
 from hand_trajectory_loader import HandTrajectoryDataset, create_dataloader
 
-# Create dataset
+# Create dataset (will use MANO_DATASET_PATH env var if base_path not provided)
 dataset = HandTrajectoryDataset(
-    base_path="/path/to/mocap/data",
+    base_path="/path/to/mocap/data",  # Optional if MANO_DATASET_PATH is set
     operators=["s01", "s02"],        # Filter by human operator
     objects=["cube2", "cylinder"],   # Filter by manipulated object  
     manipulation_types=["01", "02"], # Filter by manipulation strategy
@@ -147,7 +165,7 @@ Most trajectories contain idle frames before/after actual manipulation. Enable `
 ```python
 # Focus on manipulation, skip idle frames
 dataset = HandTrajectoryDataset(
-    base_path="/data",
+    base_path="/data",  # Optional if MANO_DATASET_PATH is set
     load_active_only=True,  # Load only active manipulation frames
     max_sequence_length=512  # Can use smaller buffers
 )
