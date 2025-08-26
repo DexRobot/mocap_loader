@@ -54,6 +54,7 @@ for batch in dataloader:
     mano_rotations = batch['mano_rotations']      # [B, T, 15, 3] Hand joint rotations
     object_pose = batch['object_pose']            # [B, T, 6] Object 6D pose
     attention_mask = batch['attention_mask']      # [B, T] Marks valid vs padded frames
+    fps = batch['fps']                            # [B] Frame rate for each trajectory
     
     # Forward pass through your model
     predictions = model(mano_rotations, object_pose)
@@ -159,6 +160,7 @@ dataset = HandTrajectoryDataset(
 
 ### Input NPY Files
 Each `.npy` file contains:
+- `timestamp`: Array of datetime strings recording frame capture times
 - `obj_pose`: `[T, 6]` - Object 6D pose (position + axis-angle)
 - `raw_hand_data`: Dictionary with hand parameters
 - `useful_data_start_frame`: Where manipulation begins
@@ -172,6 +174,21 @@ The dataset provides consistently formatted tensors:
 - `mano_global_rotation`: `[T, 3]` - Hand orientation
 - `object_pose`: `[T, 6]` - Object 6D pose
 - `attention_mask`: `[T]` - Valid frame indicator
+- `fps`: Frame rate in Hz (typically 100 Hz)
+- `time_offset`: Time offset in seconds when using active loading
+
+### Timing Information
+The dataset automatically:
+- Parses datetime timestamps from NPY files
+- Calculates FPS from timestamp differences (~100 Hz)
+- Converts timestamps to relative seconds from trajectory start
+- Provides time offsets when using `load_active_only=True`
+
+Users can convert between frame indices and time using:
+```python
+time_in_seconds = frame_index / fps
+frame_index = int(time_in_seconds * fps)
+```
 
 ## Examples
 

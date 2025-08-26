@@ -39,7 +39,11 @@ def create_mock_dataset():
                         "verts": np.random.randn(num_frames, 778, 3).astype(np.float32),
                         "joints": np.random.randn(num_frames, 21, 3).astype(np.float32),
                         "obj_pose": np.random.randn(num_frames, 6).astype(np.float32),
-                        "timestamp": np.arange(num_frames).astype(np.float32),
+                        # Generate timestamp strings at 100 Hz
+                        "timestamp": np.array([
+                            f"2025-01-01 00:00:{i*0.01:06.3f}" 
+                            for i in range(num_frames)
+                        ], dtype=object),
                         "raw_hand_data": {
                             "pose": np.random.randn(num_frames, 45).astype(np.float32),
                             "global_translation": np.random.randn(num_frames, 3).astype(np.float32),
@@ -82,6 +86,33 @@ def test_dataset_initialization(create_mock_dataset):
     assert all(info['operator'] == 's01' for info in dataset_filtered.trajectory_info)
     assert all(info['object'] == 'cube2' for info in dataset_filtered.trajectory_info)
     assert all(info['manipulation_type'] == '01' for info in dataset_filtered.trajectory_info)
+
+
+def test_fps_calculation(create_mock_dataset):
+    """Test FPS calculation from timestamps."""
+    base_path, _ = create_mock_dataset
+    
+    dataset = HandTrajectoryDataset(
+        base_path=str(base_path),
+        max_sequence_length=100,
+    )
+    
+    # Test getting first item
+    sample = dataset[0]
+    
+    # Check FPS field exists
+    assert 'fps' in sample
+    assert isinstance(sample['fps'], float)
+    # Should be approximately 100 Hz based on our mock timestamps
+    assert abs(sample['fps'] - 100.0) < 1.0  # Allow small tolerance
+    
+    # Check time_offset field exists
+    assert 'time_offset' in sample
+    assert isinstance(sample['time_offset'], float)
+    
+    # When not using active loading, time_offset should be 0
+    if not dataset.load_active_only:
+        assert sample['time_offset'] == 0.0
 
 
 def test_dataset_getitem(create_mock_dataset):

@@ -40,6 +40,8 @@ class RLTrajectoryBuffer:
         'metadata_object_id': {'dims': None, 'dtype': torch.long},
         'metadata_manipulation_id': {'dims': None, 'dtype': torch.long},
         'metadata_trajectory_length': {'dims': None, 'dtype': torch.long},
+        'metadata_fps': {'dims': None, 'dtype': torch.float32},  # Frame rate in Hz
+        'metadata_time_offset': {'dims': None, 'dtype': torch.float32},  # Time offset for active loading
     }
     
     def __init__(
@@ -240,6 +242,8 @@ class RLTrajectoryBuffer:
         self.buffers['metadata_object_id'][env_ids] = metadata_batch['object_ids'].to(self.device)
         self.buffers['metadata_manipulation_id'][env_ids] = metadata_batch['manipulation_ids'].to(self.device)
         self.buffers['metadata_trajectory_length'][env_ids] = metadata_batch['trajectory_lengths'].to(self.device)
+        self.buffers['metadata_fps'][env_ids] = metadata_batch['fps_values'].to(self.device)
+        self.buffers['metadata_time_offset'][env_ids] = metadata_batch['time_offsets'].to(self.device)
         
         # Reset tracking (vectorized)
         self.trajectory_lengths[env_ids] = batch_lengths.to(self.device)
@@ -268,6 +272,8 @@ class RLTrajectoryBuffer:
             - metadata_object_id: [N] Object IDs
             - metadata_manipulation_id: [N] Manipulation type IDs
             - metadata_trajectory_length: [N] Original trajectory lengths
+            - metadata_fps: [N] Frame rates in Hz
+            - metadata_time_offset: [N] Time offsets in seconds
         """
         # Create gather indices
         env_indices = torch.arange(self.num_envs, device=self.device)
@@ -299,6 +305,8 @@ class RLTrajectoryBuffer:
             - object_id: [N] Object IDs for current trajectories
             - manipulation_id: [N] Manipulation type IDs
             - trajectory_length: [N] Original trajectory lengths
+            - fps: [N] Frame rates in Hz (typically 100 Hz)
+            - time_offset: [N] Time offsets in seconds for active loading
         """
         metadata = {}
         env_indices = torch.arange(self.num_envs, device=self.device)
