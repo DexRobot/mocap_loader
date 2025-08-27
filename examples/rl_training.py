@@ -5,6 +5,7 @@ trajectory management in parallel RL environments, similar to Isaac Gym.
 """
 
 import argparse
+import os
 import time
 from pathlib import Path
 
@@ -40,15 +41,26 @@ def simulate_rl_training(args):
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     
     # Check data path
-    base_path = Path(args.data_path)
-    if not base_path.exists():
-        print(f"Error: Data path does not exist: {base_path}")
-        print("Please provide a valid data path using --data-path")
-        return
+    if args.data_path:
+        base_path = Path(args.data_path)
+        if not base_path.exists():
+            print(f"Error: Data path does not exist: {base_path}")
+            return
+        base_path_str = str(base_path)
+    else:
+        # Try to use environment variable
+        base_path_str = os.environ.get('MANO_DATASET_PATH')
+        if base_path_str:
+            print(f"Using MANO_DATASET_PATH environment variable: {base_path_str}")
+        else:
+            print("Error: No data path provided. Either:")
+            print("  1. Set MANO_DATASET_PATH environment variable")
+            print("  2. Use --data-path argument")
+            return
     
     # Initialize dataset
     dataset = HandTrajectoryDataset(
-        base_path=str(base_path),
+        base_path=base_path_str,
         operators=args.operators.split(',') if args.operators else None,
         objects=args.objects.split(',') if args.objects else None,
         manipulation_types=args.manipulation_types.split(',') if args.manipulation_types else None,
@@ -142,9 +154,9 @@ def simulate_rl_training(args):
 def main():
     parser = argparse.ArgumentParser(description='RL training with MANO trajectory buffer')
     
-    # Required arguments
-    parser.add_argument('--data-path', type=str, required=True,
-                        help='Path to mocap data directory (required)')
+    # Data path argument (optional if MANO_DATASET_PATH env var is set)
+    parser.add_argument('--data-path', type=str, default=None,
+                        help='Path to mocap data directory (defaults to MANO_DATASET_PATH env var)')
     
     # Optional arguments
     parser.add_argument('--num-envs', type=int, default=256,
