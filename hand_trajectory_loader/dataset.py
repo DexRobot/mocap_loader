@@ -1,6 +1,7 @@
 import functools
 import os
 import re
+from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Any
 
@@ -216,6 +217,8 @@ class HandTrajectoryDataset(Dataset):
         self.active_start_frames = torch.full((num_trajs,), -1, dtype=torch.long)
         self.active_end_frames = torch.full((num_trajs,), -1, dtype=torch.long)
         self.frame_offsets = torch.zeros(num_trajs, dtype=torch.long)
+        self.fps_values = torch.full((num_trajs,), -1.0, dtype=torch.float32)  # FPS for each trajectory
+        self.time_offsets = torch.zeros(num_trajs, dtype=torch.float32)  # Time offset for active loading
         
         # Fill metadata tensors (except trajectory_lengths which will be loaded lazily)
         for idx, info in enumerate(self.trajectory_info):
@@ -236,6 +239,43 @@ class HandTrajectoryDataset(Dataset):
         self._load_trajectory_cached = functools.lru_cache(maxsize=self.cache_size)(
             self._load_trajectory_uncached
         )
+    
+    def _parse_timestamps(self, timestamps_str: np.ndarray) -> Tuple[np.ndarray, float]:
+        """Parse datetime timestamps and calculate FPS.
+        
+        Args:
+            timestamps_str: Array of timestamp strings in 'YYYY-MM-DD HH:MM:SS.fff' format
+            
+        Returns:
+            Tuple of (timestamps_seconds, fps) where:
+                - timestamps_seconds: Array of seconds from trajectory start
+                - fps: Calculated frame rate in Hz
+        """
+        # Parse datetime strings
+        timestamps_dt = []
+        for ts_str in timestamps_str:
+            # Parse datetime string
+            dt = datetime.strptime(str(ts_str), '%Y-%m-%d %H:%M:%S.%f')
+            timestamps_dt.append(dt)
+        
+        # Convert to seconds from start
+        start_time = timestamps_dt[0]
+        timestamps_seconds = np.array([(t - start_time).total_seconds() for t in timestamps_dt])
+        
+        # Calculate FPS from time differences
+        if len(timestamps_seconds) > 1:
+            diffs = np.diff(timestamps_seconds)
+            mean_dt = diffs.mean()
+            fps = 1.0 / mean_dt if mean_dt > 0 else 100.0  # Default to 100 Hz
+            
+            # Check for irregular sampling (std > 1ms)
+            if diffs.std() > 0.001 and self.verbose:
+                print(f"  Warning: Irregular timestamp sampling detected (std={diffs.std():.6f}s)")
+        else:
+            # Single frame, default to 100 Hz
+            fps = 100.0
+        
+        return timestamps_seconds, fps
     
     def _load_trajectory_uncached(self, path: str) -> Dict[str, Any]:
         """Load a single trajectory from NPY file (uncached version).
@@ -264,6 +304,9 @@ class HandTrajectoryDataset(Dataset):
             if key not in data["raw_hand_data"]:
                 raise KeyError(f"'{key}' key not found in raw_hand_data of {path}")
         
+        # Parse timestamps and calculate FPS
+        timestamps_seconds, fps = self._parse_timestamps(data["timestamp"])
+        
         # Check for optional keys
         has_useful_frame_info = (
             "useful_data_start_frame" in data and "terminal_frame" in data
@@ -273,6 +316,8 @@ class HandTrajectoryDataset(Dataset):
             'raw_data': data,
             'num_frames': data["verts"].shape[0],
             'has_useful_frame_info': has_useful_frame_info,
+            'timestamps_seconds': timestamps_seconds,
+            'fps': fps,
         }
     
     def _process_trajectory(self, data: Dict[str, Any]) -> Dict[str, torch.Tensor]:
@@ -287,6 +332,9 @@ class HandTrajectoryDataset(Dataset):
         raw_data = data['raw_data']
         num_frames = data['num_frames']
         frame_offset = 0
+        time_offset = 0.0
+        fps = data['fps']
+        timestamps_seconds = data['timestamps_seconds']
         
         # Determine frame range to load
         if self.load_active_only and data['has_useful_frame_info']:
@@ -294,12 +342,14 @@ class HandTrajectoryDataset(Dataset):
             start_frame = raw_data['useful_data_start_frame']
             end_frame = raw_data['terminal_frame'] + 1  # +1 to include terminal frame
             frame_offset = start_frame
+            time_offset = timestamps_seconds[start_frame]  # Time offset for active loading
             
             # Slice all data arrays to active range
             mano_pose_flat = raw_data['raw_hand_data']['pose'][start_frame:end_frame]
             mano_translation = raw_data['raw_hand_data']['global_translation'][start_frame:end_frame]
             mano_global_rotation = raw_data['raw_hand_data']['global_rotation'][start_frame:end_frame]
             object_pose = raw_data['obj_pose'][start_frame:end_frame]
+            
             
             # Handle shape parameters
             if 'shape' in raw_data['raw_hand_data']:
@@ -332,6 +382,7 @@ class HandTrajectoryDataset(Dataset):
             mano_translation = raw_data['raw_hand_data']['global_translation']  # [T, 3]
             mano_global_rotation = raw_data['raw_hand_data']['global_rotation']  # [T, 3]
             object_pose = raw_data['obj_pose']  # [T, 6]
+            
             
             # Handle shape parameters (might be static or per-frame)
             if 'shape' in raw_data['raw_hand_data']:
@@ -385,6 +436,8 @@ class HandTrajectoryDataset(Dataset):
             'object_pose': torch.from_numpy(object_pose).float(),
             'attention_mask': attention_mask.float(),
             'sequence_length': actual_length,
+            'fps': fps,  # Frame rate in Hz (typically 100 Hz)
+            'time_offset': time_offset,  # Time offset in seconds when using active loading
         }
         
         # Add optional data if available
@@ -446,6 +499,8 @@ class HandTrajectoryDataset(Dataset):
                 - object_pose: [T, 6] Object pose (position + axis-angle)
                 - attention_mask: [T] Binary mask (1.0 for real data, 0.0 for padding)
                 - sequence_length: Actual sequence length (before padding)
+                - fps: Frame rate in Hz (typically 100 Hz)
+                - time_offset: Time offset in seconds when using active loading
                 - trajectory_id: Unique trajectory identifier
                 - metadata: Additional trajectory information
         """
@@ -463,6 +518,8 @@ class HandTrajectoryDataset(Dataset):
         if self.trajectory_lengths[idx] == -1:
             self.trajectory_lengths[idx] = processed['sequence_length']
             self.frame_offsets[idx] = processed['frame_offset']
+            self.fps_values[idx] = processed['fps']
+            self.time_offsets[idx] = processed['time_offset']
             
             # Load active frame range if available
             if data['has_useful_frame_info']:
@@ -554,6 +611,8 @@ class HandTrajectoryDataset(Dataset):
                 - active_start_frames: [N] tensor of active data start frames
                 - active_end_frames: [N] tensor of active data end frames
                 - frame_offsets: [N] tensor of frame offsets when using active loading
+                - fps_values: [N] tensor of frame rates in Hz
+                - time_offsets: [N] tensor of time offsets in seconds
         """
         if isinstance(indices, list):
             indices = torch.tensor(indices, dtype=torch.long)
@@ -574,6 +633,8 @@ class HandTrajectoryDataset(Dataset):
                 processed = self._process_trajectory(data)
                 self.trajectory_lengths[idx_int] = processed['sequence_length']
                 self.frame_offsets[idx_int] = processed['frame_offset']
+                self.fps_values[idx_int] = processed['fps']
+                self.time_offsets[idx_int] = processed['time_offset']
                 
                 # Load active frame range if available
                 if data['has_useful_frame_info']:
@@ -592,4 +653,6 @@ class HandTrajectoryDataset(Dataset):
             'active_start_frames': self.active_start_frames[indices],
             'active_end_frames': self.active_end_frames[indices],
             'frame_offsets': self.frame_offsets[indices],
+            'fps_values': self.fps_values[indices],
+            'time_offsets': self.time_offsets[indices],
         }

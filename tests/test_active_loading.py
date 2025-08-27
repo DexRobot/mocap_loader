@@ -35,7 +35,11 @@ def create_dataset_with_active_frames():
         "verts": np.random.randn(num_frames, 778, 3).astype(np.float32),
         "joints": np.random.randn(num_frames, 21, 3).astype(np.float32),
         "obj_pose": np.random.randn(num_frames, 6).astype(np.float32),
-        "timestamp": np.arange(num_frames).astype(np.float32),
+        # Generate timestamp strings at 100 Hz
+        "timestamp": np.array([
+            f"2025-01-01 00:00:{i*0.01:06.3f}"
+            for i in range(num_frames)
+        ], dtype=object),
         "raw_hand_data": {
             "pose": np.random.randn(num_frames, 45).astype(np.float32),
             "global_translation": np.random.randn(num_frames, 3).astype(np.float32),
@@ -235,7 +239,11 @@ def test_memory_efficiency():
         "verts": np.zeros((num_frames, 778, 3), dtype=np.float32),
         "joints": np.zeros((num_frames, 21, 3), dtype=np.float32),
         "obj_pose": np.zeros((num_frames, 6), dtype=np.float32),
-        "timestamp": np.arange(num_frames).astype(np.float32),
+        # Generate timestamp strings at 100 Hz
+        "timestamp": np.array([
+            f"2025-01-01 00:00:{i*0.01:06.3f}"
+            for i in range(num_frames)
+        ], dtype=object),
         "raw_hand_data": {
             "pose": np.zeros((num_frames, 45), dtype=np.float32),
             "global_translation": np.zeros((num_frames, 3), dtype=np.float32),
@@ -309,7 +317,11 @@ def test_default_behavior_change():
         "verts": np.zeros((num_frames, 778, 3), dtype=np.float32),
         "joints": np.zeros((num_frames, 21, 3), dtype=np.float32),
         "obj_pose": np.zeros((num_frames, 6), dtype=np.float32),
-        "timestamp": np.arange(num_frames).astype(np.float32),
+        # Generate timestamp strings at 100 Hz
+        "timestamp": np.array([
+            f"2025-01-01 00:00:{i*0.01:06.3f}"
+            for i in range(num_frames)
+        ], dtype=object),
         "raw_hand_data": {
             "pose": np.zeros((num_frames, 45), dtype=np.float32),
             "global_translation": np.zeros((num_frames, 3), dtype=np.float32),

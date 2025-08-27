@@ -56,6 +56,8 @@ def create_mock_dataset(
             self.object_ids = torch.zeros(num_trajectories, dtype=torch.long)
             self.manipulation_ids = torch.zeros(num_trajectories, dtype=torch.long)
             self.trajectory_lengths = torch.zeros(num_trajectories, dtype=torch.long)
+            self.fps_values = torch.full((num_trajectories,), 100.0, dtype=torch.float32)  # Mock 100 Hz
+            self.time_offsets = torch.zeros(num_trajectories, dtype=torch.float32)
             
             # Create mock mappings
             self.operator_to_id = {'op0': 0, 'op1': 1}
@@ -117,6 +119,8 @@ def create_mock_dataset(
             
             result['trajectory_id'] = traj['trajectory_id']
             result['metadata_tensors'] = traj['metadata_tensors']
+            result['fps'] = 100.0  # Mock 100 Hz
+            result['time_offset'] = 0.0
             return result
         
         def get_metadata_batch(self, indices):
@@ -128,6 +132,8 @@ def create_mock_dataset(
                 'object_ids': self.object_ids[indices],
                 'manipulation_ids': self.manipulation_ids[indices],
                 'trajectory_lengths': self.trajectory_lengths[indices],
+                'fps_values': self.fps_values[indices],
+                'time_offsets': self.time_offsets[indices],
             }
     
     return MockDataset()
@@ -209,7 +215,8 @@ class TestRLTrajectoryBuffer:
         obs_with_meta = rl_buffer.get_current_observations(include_metadata=True)
         expected_keys_with_meta = expected_keys | {
             'metadata_operator_id', 'metadata_object_id',
-            'metadata_manipulation_id', 'metadata_trajectory_length'
+            'metadata_manipulation_id', 'metadata_trajectory_length',
+            'metadata_fps', 'metadata_time_offset'
         }
         assert set(obs_with_meta.keys()) == expected_keys_with_meta
         
@@ -231,7 +238,7 @@ class TestRLTrajectoryBuffer:
         metadata = rl_buffer.get_current_metadata()
         
         # Check returned keys (without 'metadata_' prefix for cleaner API)
-        expected_keys = {'operator_id', 'object_id', 'manipulation_id', 'trajectory_length'}
+        expected_keys = {'operator_id', 'object_id', 'manipulation_id', 'trajectory_length', 'fps', 'time_offset'}
         assert set(metadata.keys()) == expected_keys
         
         # Check shapes
@@ -438,6 +445,8 @@ class TestRLTrajectoryBuffer:
                     'sequence_length': min(traj['sequence_length'], self.max_sequence_length),
                     'trajectory_id': traj['trajectory_id'],
                     'metadata_tensors': traj['metadata_tensors'],
+                    'fps': 100.0,  # Mock 100 Hz
+                    'time_offset': 0.0,
                 }
                 return result
             
@@ -450,6 +459,8 @@ class TestRLTrajectoryBuffer:
                     'object_ids': self.object_ids[indices],
                     'manipulation_ids': self.manipulation_ids[indices],
                     'trajectory_lengths': self.trajectory_lengths[indices],
+                    'fps_values': torch.full((len(indices),), 100.0, dtype=torch.float32),
+                    'time_offsets': torch.zeros(len(indices), dtype=torch.float32),
                 }
         
         dataset_6d = MockDataset6D(mock_dataset)
