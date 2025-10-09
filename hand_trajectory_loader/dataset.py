@@ -1,13 +1,14 @@
 import functools
 import os
 import re
-from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple, Any
+from typing import Dict, List, Optional, Any
 
 import numpy as np
 import torch
 from torch.utils.data import Dataset
+
+from .adapters import OldNPYAdapter, NewNPYAdapter, LanceAdapter
 
 
 class HandTrajectoryDataset(Dataset):
@@ -240,238 +241,148 @@ class HandTrajectoryDataset(Dataset):
             self._load_trajectory_uncached
         )
     
-    def _parse_timestamps(self, timestamps_str: np.ndarray) -> Tuple[np.ndarray, float]:
-        """Parse datetime timestamps and calculate FPS.
-        
-        Args:
-            timestamps_str: Array of timestamp strings in 'YYYY-MM-DD HH:MM:SS.fff' format
-            
-        Returns:
-            Tuple of (timestamps_seconds, fps) where:
-                - timestamps_seconds: Array of seconds from trajectory start
-                - fps: Calculated frame rate in Hz
-        """
-        # Parse datetime strings
-        timestamps_dt = []
-        for ts_str in timestamps_str:
-            # Parse datetime string
-            dt = datetime.strptime(str(ts_str), '%Y-%m-%d %H:%M:%S.%f')
-            timestamps_dt.append(dt)
-        
-        # Convert to seconds from start
-        start_time = timestamps_dt[0]
-        timestamps_seconds = np.array([(t - start_time).total_seconds() for t in timestamps_dt])
-        
-        # Calculate FPS from time differences
-        if len(timestamps_seconds) > 1:
-            diffs = np.diff(timestamps_seconds)
-            mean_dt = diffs.mean()
-            fps = 1.0 / mean_dt if mean_dt > 0 else 100.0  # Default to 100 Hz
-            
-            # Check for irregular sampling (std > 1ms)
-            if diffs.std() > 0.001 and self.verbose:
-                print(f"  Warning: Irregular timestamp sampling detected (std={diffs.std():.6f}s)")
-        else:
-            # Single frame, default to 100 Hz
-            fps = 100.0
-        
-        return timestamps_seconds, fps
-    
     def _load_trajectory_uncached(self, path: str) -> Dict[str, Any]:
-        """Load a single trajectory from NPY file (uncached version).
-        
+        """Load trajectory using appropriate adapter.
+
         Args:
-            path: Path to NPY file
-            
+            path: Path to data file
+
         Returns:
-            Dictionary with loaded data
+            Dictionary with standardized data from adapter
         """
-        # Load NPY file
-        data = np.load(path, allow_pickle=True).item()
-        
-        # Validate required keys
-        required_keys = ["verts", "joints", "obj_pose", "raw_hand_data", "timestamp"]
-        for key in required_keys:
-            if key not in data:
-                raise KeyError(f"'{key}' key not found in {path}")
-        
-        # Validate raw_hand_data structure
-        raw_hand_keys = ["pose", "global_translation", "global_rotation"]
-        if "shape" in data["raw_hand_data"]:
-            raw_hand_keys.append("shape")
-        
-        for key in raw_hand_keys:
-            if key not in data["raw_hand_data"]:
-                raise KeyError(f"'{key}' key not found in raw_hand_data of {path}")
-        
-        # Parse timestamps and calculate FPS
-        timestamps_seconds, fps = self._parse_timestamps(data["timestamp"])
-        
-        # Check for optional keys
-        has_useful_frame_info = (
-            "useful_data_start_frame" in data and "terminal_frame" in data
-        )
-        
-        return {
-            'raw_data': data,
-            'num_frames': data["verts"].shape[0],
-            'has_useful_frame_info': has_useful_frame_info,
-            'timestamps_seconds': timestamps_seconds,
-            'fps': fps,
-        }
+        # Handle Lance format
+        if path.endswith('.lance'):
+            return LanceAdapter().load(path)
+
+        # Handle NPY formats - read once then detect structure
+        if path.endswith('.npy'):
+            raw_data = np.load(path, allow_pickle=True).item()
+
+            # Try adapters in order (NewNPY first as it's the future format)
+            for adapter_cls in [NewNPYAdapter, OldNPYAdapter]:
+                if adapter_cls.can_handle(path, raw_data):
+                    return adapter_cls().load(path, raw_data)
+
+            raise ValueError(f"Unknown NPY structure in {path}")
+
+        raise ValueError(f"Unsupported file format: {path}")
     
     def _process_trajectory(self, data: Dict[str, Any]) -> Dict[str, torch.Tensor]:
-        """Process raw trajectory data into tensors.
-        
+        """Process adapter output into final tensors with padding and active range slicing.
+
         Args:
-            data: Raw data dictionary from NPY file
-            
+            data: Standardized data dictionary from adapter
+
         Returns:
-            Dictionary with processed tensors
+            Dictionary with processed tensors ready for training
         """
-        raw_data = data['raw_data']
+        # Extract standardized fields from adapter
+        mano_pose_flat = data['mano_pose']  # [T, 45]
+        mano_shape = data['mano_shape']  # [10] or [T, 10]
+        mano_translation = data['mano_translation']  # [T, 3]
+        mano_global_rotation = data['mano_global_rotation']  # [T, 3]
+        object_pose = data['object_pose']  # [T, 6]
+        timestamp = data['timestamp']  # [T]
+        fps = data['fps']
         num_frames = data['num_frames']
+        active_start = data['active_start_frame']
+        active_end = data['active_end_frame']
+
+        # Handle active range slicing if requested
         frame_offset = 0
         time_offset = 0.0
-        fps = data['fps']
-        timestamps_seconds = data['timestamps_seconds']
-        
-        # Determine frame range to load
-        if self.load_active_only and data['has_useful_frame_info']:
-            # Load only active range
-            start_frame = raw_data['useful_data_start_frame']
-            end_frame = raw_data['terminal_frame'] + 1  # +1 to include terminal frame
+
+        if self.load_active_only:
+            # Slice to active range
+            start_frame = active_start
+            end_frame = active_end + 1  # +1 to include end frame
             frame_offset = start_frame
-            time_offset = timestamps_seconds[start_frame]  # Time offset for active loading
-            
-            # Slice all data arrays to active range
-            mano_pose_flat = raw_data['raw_hand_data']['pose'][start_frame:end_frame]
-            mano_translation = raw_data['raw_hand_data']['global_translation'][start_frame:end_frame]
-            mano_global_rotation = raw_data['raw_hand_data']['global_rotation'][start_frame:end_frame]
-            object_pose = raw_data['obj_pose'][start_frame:end_frame]
-            
-            
-            # Handle shape parameters
-            if 'shape' in raw_data['raw_hand_data']:
-                mano_shape = raw_data['raw_hand_data']['shape']
-                if mano_shape.ndim == 1:
-                    # Static shape, expand to active frames
-                    active_frames = end_frame - start_frame
-                    mano_shape = np.tile(mano_shape[np.newaxis, :], (active_frames, 1))
-                else:
-                    # Per-frame shape, slice to active range
-                    mano_shape = mano_shape[start_frame:end_frame]
-            else:
+            time_offset = timestamp[start_frame] if len(timestamp) > start_frame else 0.0
+
+            mano_pose_flat = mano_pose_flat[start_frame:end_frame]
+            mano_translation = mano_translation[start_frame:end_frame]
+            mano_global_rotation = mano_global_rotation[start_frame:end_frame]
+            object_pose = object_pose[start_frame:end_frame]
+
+            # Handle shape (static or per-frame)
+            if mano_shape.ndim == 1:
+                # Static shape, tile to match active frames
                 active_frames = end_frame - start_frame
-                mano_shape = np.zeros((active_frames, 10))
-            
-            # Update num_frames to reflect active range
-            num_frames = end_frame - start_frame
-            
-            # Also slice optional data if present
-            if 'verts' in raw_data:
-                raw_data = raw_data.copy()  # Don't modify original
-                raw_data['verts'] = raw_data['verts'][start_frame:end_frame]
-            if 'joints' in raw_data:
-                if 'verts' not in raw_data:  # Only copy if not already copied
-                    raw_data = raw_data.copy()
-                raw_data['joints'] = raw_data['joints'][start_frame:end_frame]
-        else:
-            # Load full trajectory (original behavior)
-            mano_pose_flat = raw_data['raw_hand_data']['pose']  # [T, 45] or [T, 48]
-            mano_translation = raw_data['raw_hand_data']['global_translation']  # [T, 3]
-            mano_global_rotation = raw_data['raw_hand_data']['global_rotation']  # [T, 3]
-            object_pose = raw_data['obj_pose']  # [T, 6]
-            
-            
-            # Handle shape parameters (might be static or per-frame)
-            if 'shape' in raw_data['raw_hand_data']:
-                mano_shape = raw_data['raw_hand_data']['shape']
-                if mano_shape.ndim == 1:
-                    # Static shape, expand to all frames
-                    mano_shape = np.tile(mano_shape[np.newaxis, :], (num_frames, 1))
+                mano_shape = np.tile(mano_shape[np.newaxis, :], (active_frames, 1))
             else:
-                # Default shape parameters if not provided
-                mano_shape = np.zeros((num_frames, 10))
+                # Per-frame shape, slice to active range
+                mano_shape = mano_shape[start_frame:end_frame]
+
+            # Update num_frames
+            num_frames = end_frame - start_frame
+
+            # Slice optional data
+            if 'verts' in data:
+                data['verts'] = data['verts'][start_frame:end_frame]
+            if 'joints' in data:
+                data['joints'] = data['joints'][start_frame:end_frame]
+        else:
+            # Expand static shape if needed
+            if mano_shape.ndim == 1:
+                mano_shape = np.tile(mano_shape[np.newaxis, :], (num_frames, 1))
         
-        # Validate format
-        if object_pose.shape[-1] != 6:
-            raise RuntimeError(
-                f"object_pose must be 6D (position + axis-angle). "
-                f"Got shape {object_pose.shape}"
-            )
-        
-        # Handle sequence length - always fixed for batching
+        # Padding/truncation to fixed length
         if num_frames > self.max_sequence_length:
-            # Truncate
             mano_pose_flat = mano_pose_flat[:self.max_sequence_length]
             mano_shape = mano_shape[:self.max_sequence_length]
             mano_translation = mano_translation[:self.max_sequence_length]
             mano_global_rotation = mano_global_rotation[:self.max_sequence_length]
             object_pose = object_pose[:self.max_sequence_length]
         elif num_frames < self.max_sequence_length:
-            # Pad with zeros
             pad_length = self.max_sequence_length - num_frames
             mano_pose_flat = np.pad(mano_pose_flat, ((0, pad_length), (0, 0)), mode='constant')
             mano_shape = np.pad(mano_shape, ((0, pad_length), (0, 0)), mode='constant')
             mano_translation = np.pad(mano_translation, ((0, pad_length), (0, 0)), mode='constant')
             mano_global_rotation = np.pad(mano_global_rotation, ((0, pad_length), (0, 0)), mode='constant')
             object_pose = np.pad(object_pose, ((0, pad_length), (0, 0)), mode='constant')
-        
-        # Create attention mask to distinguish real data from padding
+
+        # Create attention mask
         actual_length = min(num_frames, self.max_sequence_length)
         attention_mask = torch.zeros(self.max_sequence_length)
         attention_mask[:actual_length] = 1.0
-        
-        # Convert to tensors and reshape mano_rotations to [T, 15, 3]
-        # mano_pose_flat is [T, 45] or [T, 48] - we take first 45 for 15 joints
+
+        # Convert to tensors
         mano_pose_tensor = torch.from_numpy(mano_pose_flat[..., :45]).float()
         mano_rotations = mano_pose_tensor.reshape(-1, 15, 3)  # [T, 15, 3]
-        
+
         result = {
-            'mano_rotations': mano_rotations,  # [T, 15, 3] - 15 joints × 3 axis-angle parameters
+            'mano_rotations': mano_rotations,
             'mano_shape': torch.from_numpy(mano_shape).float(),
             'mano_translation': torch.from_numpy(mano_translation).float(),
             'mano_global_rotation': torch.from_numpy(mano_global_rotation).float(),
             'object_pose': torch.from_numpy(object_pose).float(),
             'attention_mask': attention_mask.float(),
             'sequence_length': actual_length,
-            'fps': fps,  # Frame rate in Hz (typically 100 Hz)
-            'time_offset': time_offset,  # Time offset in seconds when using active loading
+            'fps': fps,
+            'time_offset': time_offset,
+            'frame_offset': frame_offset,
+            'active_start_frame': active_start if not self.load_active_only else 0,
+            'active_end_frame': min(active_end - frame_offset, actual_length - 1) if self.load_active_only and frame_offset > 0 else active_end,
         }
-        
-        # Add optional data if available
-        if 'verts' in raw_data:
-            verts = raw_data['verts']
+
+        # Handle optional data
+        if 'verts' in data:
+            verts = data['verts']
             if num_frames > self.max_sequence_length:
                 verts = verts[:self.max_sequence_length]
             elif num_frames < self.max_sequence_length:
                 pad_length = self.max_sequence_length - num_frames
                 verts = np.pad(verts, ((0, pad_length), (0, 0), (0, 0)), mode='constant')
             result['hand_verts'] = torch.from_numpy(verts).float()
-        
-        if 'joints' in raw_data:
-            joints = raw_data['joints']
+
+        if 'joints' in data:
+            joints = data['joints']
             if num_frames > self.max_sequence_length:
                 joints = joints[:self.max_sequence_length]
             elif num_frames < self.max_sequence_length:
                 pad_length = self.max_sequence_length - num_frames
                 joints = np.pad(joints, ((0, pad_length), (0, 0), (0, 0)), mode='constant')
             result['hand_joints'] = torch.from_numpy(joints).float()
-        
-        # Add active frame range and frame offset
-        result['frame_offset'] = frame_offset
-        if data['has_useful_frame_info']:
-            # Adjust active frames to match tensor indices when using active loading
-            if self.load_active_only and frame_offset > 0:
-                result['active_start_frame'] = 0  # Active data starts at beginning of tensor
-                result['active_end_frame'] = min(
-                    raw_data['terminal_frame'] - frame_offset,
-                    actual_length - 1
-                )
-            else:
-                result['active_start_frame'] = raw_data['useful_data_start_frame']
-                result['active_end_frame'] = raw_data['terminal_frame']
         
         # Move to device if not CPU
         if self.device != "cpu":
@@ -520,16 +431,8 @@ class HandTrajectoryDataset(Dataset):
             self.frame_offsets[idx] = processed['frame_offset']
             self.fps_values[idx] = processed['fps']
             self.time_offsets[idx] = processed['time_offset']
-            
-            # Load active frame range if available
-            if data['has_useful_frame_info']:
-                # Store the adjusted frame numbers for tensor indices
-                self.active_start_frames[idx] = processed.get('active_start_frame', 0)
-                self.active_end_frames[idx] = processed.get('active_end_frame', processed['sequence_length'] - 1)
-            else:
-                # Use 0 and trajectory length as defaults if not available
-                self.active_start_frames[idx] = 0
-                self.active_end_frames[idx] = processed['sequence_length'] - 1
+            self.active_start_frames[idx] = processed['active_start_frame']
+            self.active_end_frames[idx] = processed['active_end_frame']
         
         # Add metadata
         processed['trajectory_id'] = traj_info['trajectory_name']
@@ -635,15 +538,8 @@ class HandTrajectoryDataset(Dataset):
                 self.frame_offsets[idx_int] = processed['frame_offset']
                 self.fps_values[idx_int] = processed['fps']
                 self.time_offsets[idx_int] = processed['time_offset']
-                
-                # Load active frame range if available
-                if data['has_useful_frame_info']:
-                    self.active_start_frames[idx_int] = processed.get('active_start_frame', 0)
-                    self.active_end_frames[idx_int] = processed.get('active_end_frame', processed['sequence_length'] - 1)
-                else:
-                    # Use 0 and trajectory length as defaults if not available
-                    self.active_start_frames[idx_int] = 0
-                    self.active_end_frames[idx_int] = processed['sequence_length'] - 1
+                self.active_start_frames[idx_int] = processed['active_start_frame']
+                self.active_end_frames[idx_int] = processed['active_end_frame']
         
         return {
             'operator_ids': self.operator_ids[indices],
