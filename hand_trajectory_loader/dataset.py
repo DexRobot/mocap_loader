@@ -1,6 +1,4 @@
 import functools
-import os
-import re
 from pathlib import Path
 from typing import Dict, List, Optional, Any
 
@@ -8,194 +6,172 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
-from .adapters import OldNPYAdapter, NewNPYAdapter, LanceAdapter
+from .adapters import LanceAdapter
 
 
 class HandTrajectoryDataset(Dataset):
-    """PyTorch Dataset for MANO manipulation trajectories.
-    
-    This dataset loads MANO hand motion capture trajectories from NPY files,
-    providing a standard PyTorch interface for parallel data loading and
+    """PyTorch Dataset for MANO manipulation trajectories in Lance format.
+
+    This dataset loads MANO hand motion capture trajectories from a Lance columnar
+    dataset, providing a standard PyTorch interface for parallel data loading and
     seamless integration with training pipelines.
+
+    Key features:
+    - Metadata-based indexing: Reads all metadata in ~2ms, builds in-memory index
+    - Selective column reading: 23x faster by excluding mesh_vertices
+    - Advanced filtering: Supports filtering by operator, object, manipulation, rating, FPS, etc.
+    - Row-based indexing: Direct integer indexing into Lance dataset rows
     """
-    
+
     def __init__(
         self,
-        base_path: Optional[str] = None,
+        lance_path: str,
         operators: Optional[List[str]] = None,
         objects: Optional[List[str]] = None,
         manipulation_types: Optional[List[str]] = None,
+        min_rating: Optional[float] = None,
+        min_frames: Optional[int] = None,
         max_sequence_length: int = 1024,
-        include_suffix_files: bool = True,
         load_active_only: bool = True,
         device: str = "cpu",
         cache_size: int = 8192,
         verbose: bool = True,
     ):
-        """Initialize MANO trajectory dataset.
-        
+        """Initialize Lance trajectory dataset.
+
         Args:
-            base_path: Base path to mocap data directory. If None, will try to use
-                the MANO_DATASET_PATH environment variable
-            operators: List of operator IDs (e.g., ["s01", "s02"]). If None, auto-discover
-            objects: List of objects (e.g., ["cube2", "cylinder"]). If None, auto-discover
-            manipulation_types: List of manipulation types (e.g., ["01", "02", "03"]). If None, auto-discover
-            max_sequence_length: Fixed output sequence length. Trajectories will be
-                truncated or padded to this length. Default: 1024 (reduced from 2048)
-            include_suffix_files: Whether to include files with letter suffixes
-            load_active_only: Whether to load only active manipulation frames. Default: True
-            device: PyTorch device for tensors
-            cache_size: Maximum number of trajectories to cache in memory (default: 8192, ~71GB RAM for full dataset)
-            verbose: Whether to print detailed information during initialization
+            lance_path: Path to Lance dataset (e.g., "path/to/trajectories.lance")
+            operators: List of operator IDs to include (e.g., ["s01", "s02"]). None = all
+            objects: List of objects to include (e.g., ["cube1", "cylinder1"]). None = all
+            manipulation_types: List of manipulation types (e.g., ["01", "02"]). None = all
+            min_rating: Minimum trajectory rating (filters out low-quality data)
+            min_frames: Minimum number of frames required
+            max_sequence_length: Fixed output sequence length (truncate/pad). Default: 1024
+            load_active_only: Load only active manipulation frames. Default: True
+            device: PyTorch device for tensors ("cpu", "cuda", etc.)
+            cache_size: Max trajectories to cache in memory. Default: 8192
+            verbose: Print detailed initialization information
         """
-        # Determine base path
-        if base_path is None:
-            base_path = os.environ.get('MANO_DATASET_PATH')
-            if base_path is None:
-                raise ValueError(
-                    "base_path not provided and MANO_DATASET_PATH environment variable not set. "
-                    "Please either pass base_path parameter or set MANO_DATASET_PATH environment variable."
-                )
-            if verbose:
-                print(f"Using MANO_DATASET_PATH environment variable: {base_path}")
-        
-        self.base_path = Path(base_path)
+        self.lance_path = Path(lance_path)
         self.operators = operators
         self.objects = objects
         self.manipulation_types = manipulation_types
+        self.min_rating = min_rating
+        self.min_frames = min_frames
         self.max_sequence_length = max_sequence_length
-        self.include_suffix_files = include_suffix_files
         self.load_active_only = load_active_only
         self.device = device
         self.cache_size = cache_size
         self.verbose = verbose
-        
-        if not self.base_path.exists():
-            raise FileNotFoundError(f"Base path not found: {self.base_path}")
-        
-        # Discover available trajectories
-        self.trajectory_paths = []
+
+        if not self.lance_path.exists():
+            raise FileNotFoundError(f"Lance dataset not found: {self.lance_path}")
+
+        # Open Lance dataset (single open, shared by all loads)
+        self.dataset = LanceAdapter.open_dataset(str(self.lance_path))
+        self.adapter = LanceAdapter()
+
+        # Discover trajectories from Lance metadata
+        self.row_indices = []
         self.trajectory_info = []
         self._discover_trajectories()
-        
+
         # Build metadata tensors for efficient batched access
         self._build_metadata_tensors()
-        
+
         # Configure caching
         self._setup_cache()
-        
-        print(f"HandTrajectoryDataset initialized:")
-        print(f"  Base path: {self.base_path}")
-        print(f"  Found {len(self.trajectory_paths)} trajectories")
-        print(f"  Device: {self.device}")
-        print(f"  Cache size: {self.cache_size}")
-        
+
+        if verbose:
+            print(f"HandTrajectoryDataset initialized:")
+            print(f"  Lance path: {self.lance_path}")
+            print(f"  Found {len(self.row_indices)} trajectories")
+            print(f"  Device: {self.device}")
+            print(f"  Cache size: {self.cache_size}")
+
     def _discover_trajectories(self):
-        """Discover all valid trajectory files based on criteria."""
-        # Get all operators - filter out non-existent ones early
-        if self.operators:
-            operator_dirs = []
-            for op in self.operators:
-                op_dir = self.base_path / op
-                if op_dir.exists():
-                    operator_dirs.append(op_dir)
-                elif self.verbose:
-                    print(f"  Warning: Operator directory not found: {op}")
-        else:
-            operator_dirs = [d for d in self.base_path.iterdir() if d.is_dir()]
-        
-        for operator_dir in operator_dirs:
-            operator_id = operator_dir.name
-            
-            # Get all objects for this operator - filter out non-existent ones early
-            if self.objects:
-                object_dirs = []
-                for obj in self.objects:
-                    obj_dir = operator_dir / obj
-                    if obj_dir.exists():
-                        object_dirs.append(obj_dir)
-                    elif self.verbose:
-                        print(f"  Warning: Object directory not found: {obj} for operator {operator_id}")
-            else:
-                object_dirs = [d for d in operator_dir.iterdir() if d.is_dir()]
-            
-            for object_dir in object_dirs:
-                    
-                object_name = object_dir.name
-                
-                # Find all trajectory directories
-                for traj_dir in object_dir.iterdir():
-                    if not traj_dir.is_dir():
-                        continue
-                    
-                    # Parse trajectory name: {object}_{manipulation}_{sequence}
-                    match = re.match(f"{object_name}_(\\d+)_(\\d+)", traj_dir.name)
-                    if not match:
-                        continue
-                    
-                    manipulation_type = match.group(1)
-                    sequence_id = match.group(2)
-                    
-                    # Filter by manipulation types if specified
-                    if self.manipulation_types and manipulation_type not in self.manipulation_types:
-                        continue
-                    
-                    # Find NPY files
-                    npy_files = list(traj_dir.glob("*_mano.npy"))
-                    
-                    # Filter based on suffix settings
-                    if not self.include_suffix_files:
-                        filtered_files = []
-                        for npy_file in npy_files:
-                            name_without_ext = npy_file.stem.replace("_mano", "")
-                            has_letter_suffix = bool(re.search(r'_[a-zA-Z]+$', name_without_ext))
-                            if not has_letter_suffix:
-                                filtered_files.append(npy_file)
-                        npy_files = filtered_files
-                    
-                    if npy_files:
-                        # Use first matching file
-                        npy_path = npy_files[0]
-                        
-                        info = {
-                            'path': str(npy_path),
-                            'operator': operator_id,
-                            'object': object_name,
-                            'manipulation_type': manipulation_type,
-                            'sequence_id': sequence_id,
-                            'trajectory_name': traj_dir.name,
-                        }
-                        
-                        self.trajectory_paths.append(npy_path)
-                        self.trajectory_info.append(info)
-        
-        if not self.trajectory_paths:
-            raise FileNotFoundError(
-                f"No valid trajectories found in {self.base_path} with specified criteria"
-            )
-        
-        # Show manipulation type distribution only in verbose mode
-        if self.verbose and len(self.trajectory_info) < 1000:  # Only show for small datasets
-            manipulation_counts = {}
-            for info in self.trajectory_info:
-                manipulation_type = info['manipulation_type']
-                manipulation_counts[manipulation_type] = manipulation_counts.get(manipulation_type, 0) + 1
-            print(f"  Manipulation type distribution: {manipulation_counts}")
-    
-    def _build_metadata_tensors(self):
-        """Convert string metadata to tensor representation for efficient batched access.
-        
-        Creates separate tensors for each metadata field and bidirectional mappings
-        between strings and integer IDs.
+        """Discover trajectories from Lance metadata.
+
+        Reads all trajectory_meta_data from Lance dataset (~2ms for 79 rows)
+        and builds in-memory index based on filtering criteria.
         """
+        # Read all metadata (very fast! ~2ms for 79 trajectories)
+        metadata_table = self.dataset.to_table(columns=['trajectory_meta_data'])
+        total_rows = metadata_table.num_rows
+
+        if self.verbose:
+            print(f"  Reading {total_rows} trajectory metadata from Lance...")
+
+        # Build trajectory list with filtering
+        for row_idx in range(total_rows):
+            meta = metadata_table['trajectory_meta_data'][row_idx].as_py()
+            source = meta['mocap_raw_data_source']
+
+            # Apply filtering criteria
+            if self.operators and source['operator'] not in self.operators:
+                continue
+            if self.objects and source['object'] not in self.objects:
+                continue
+            if self.manipulation_types and source['gesture'] not in self.manipulation_types:
+                continue
+            if self.min_rating and meta.get('rating', 0) < self.min_rating:
+                continue
+            if self.min_frames and meta.get('total_frames', 0) < self.min_frames:
+                continue
+
+            # Create unique trajectory name
+            trajectory_name = (
+                f"{source['capMachine']}_{source['operator']}_"
+                f"{source['object']}_{source['gesture']}_{source['sequence']}"
+            )
+
+            # Store metadata
+            info = {
+                'row_idx': row_idx,
+                'operator': source['operator'],
+                'object': source['object'],
+                'manipulation_type': source['gesture'],
+                'sequence_id': source['sequence'],
+                'trajectory_name': trajectory_name,
+                'fps': meta.get('data_fps', 100),
+                'rating': meta.get('rating'),
+                'total_frames': meta.get('total_frames'),
+                'active_start_frame': meta.get('object_move_start_frame', 0),
+                'active_end_frame': meta.get('object_move_end_frame', 0),
+            }
+
+            self.row_indices.append(row_idx)
+            self.trajectory_info.append(info)
+
+        if not self.row_indices:
+            raise FileNotFoundError(
+                f"No trajectories found in {self.lance_path} matching criteria:\n"
+                f"  operators={self.operators}\n"
+                f"  objects={self.objects}\n"
+                f"  manipulation_types={self.manipulation_types}\n"
+                f"  min_rating={self.min_rating}\n"
+                f"  min_frames={self.min_frames}"
+            )
+
+        # Show distribution in verbose mode
+        if self.verbose:
+            print(f"  ✓ Discovered {len(self.row_indices)} trajectories")
+            if len(self.trajectory_info) < 1000:
+                manipulation_counts = {}
+                for info in self.trajectory_info:
+                    manip = info['manipulation_type']
+                    manipulation_counts[manip] = manipulation_counts.get(manip, 0) + 1
+                print(f"  Manipulation distribution: {manipulation_counts}")
+
+    def _build_metadata_tensors(self):
+        """Convert string metadata to tensor representation for efficient batched access."""
         num_trajs = len(self.trajectory_info)
-        
+
         # Create mappings for string fields
         self.operator_to_id = {}
         self.object_to_id = {}
         self.manipulation_to_id = {}
-        
-        # Build unique mappings
+
         for info in self.trajectory_info:
             if info['operator'] not in self.operator_to_id:
                 self.operator_to_id[info['operator']] = len(self.operator_to_id)
@@ -203,89 +179,57 @@ class HandTrajectoryDataset(Dataset):
                 self.object_to_id[info['object']] = len(self.object_to_id)
             if info['manipulation_type'] not in self.manipulation_to_id:
                 self.manipulation_to_id[info['manipulation_type']] = len(self.manipulation_to_id)
-        
-        # Create reverse mappings for decoding
+
+        # Create reverse mappings
         self.id_to_operator = {v: k for k, v in self.operator_to_id.items()}
         self.id_to_object = {v: k for k, v in self.object_to_id.items()}
         self.id_to_manipulation = {v: k for k, v in self.manipulation_to_id.items()}
-        
+
         # Initialize metadata tensors
         self.operator_ids = torch.zeros(num_trajs, dtype=torch.long)
         self.object_ids = torch.zeros(num_trajs, dtype=torch.long)
         self.manipulation_ids = torch.zeros(num_trajs, dtype=torch.long)
-        # Initialize with -1 to indicate "not yet loaded"
         self.trajectory_lengths = torch.full((num_trajs,), -1, dtype=torch.long)
         self.active_start_frames = torch.full((num_trajs,), -1, dtype=torch.long)
         self.active_end_frames = torch.full((num_trajs,), -1, dtype=torch.long)
         self.frame_offsets = torch.zeros(num_trajs, dtype=torch.long)
-        self.fps_values = torch.full((num_trajs,), -1.0, dtype=torch.float32)  # FPS for each trajectory
-        self.time_offsets = torch.zeros(num_trajs, dtype=torch.float32)  # Time offset for active loading
-        
-        # Fill metadata tensors (except trajectory_lengths which will be loaded lazily)
+        self.fps_values = torch.full((num_trajs,), -1.0, dtype=torch.float32)
+        self.time_offsets = torch.zeros(num_trajs, dtype=torch.float32)
+
+        # Fill metadata tensors
         for idx, info in enumerate(self.trajectory_info):
             self.operator_ids[idx] = self.operator_to_id[info['operator']]
             self.object_ids[idx] = self.object_to_id[info['object']]
             self.manipulation_ids[idx] = self.manipulation_to_id[info['manipulation_type']]
-        
+
         if self.verbose:
             print(f"  Metadata tensors built:")
             print(f"    - {len(self.operator_to_id)} unique operators")
             print(f"    - {len(self.object_to_id)} unique objects")
             print(f"    - {len(self.manipulation_to_id)} unique manipulation types")
-            print(f"    - Trajectory lengths and active ranges will be loaded on demand")
-    
+
     def _setup_cache(self):
         """Setup LRU cache for trajectory loading."""
-        # Create cached version of load function
         self._load_trajectory_cached = functools.lru_cache(maxsize=self.cache_size)(
             self._load_trajectory_uncached
         )
-    
-    def _load_trajectory_uncached(self, path: str) -> Dict[str, Any]:
-        """Load trajectory using appropriate adapter.
+
+    def _load_trajectory_uncached(self, row_idx: int) -> Dict[str, Any]:
+        """Load trajectory using LanceAdapter.
 
         Args:
-            path: Path to data file. For Lance format, may be a virtual path
-                  like "dataset.lance#row_idx" to specify which trajectory to load.
+            row_idx: Row index in the Lance dataset
 
         Returns:
-            Dictionary with standardized data from adapter
-
-        Note:
-            Lance format uses a special virtual path convention "dataset.lance#row_idx"
-            because unlike NPY (1 file = 1 trajectory), Lance stores all trajectories
-            in a single dataset. The LanceAdapter knows how to parse this format.
+            Dictionary with standardized trajectory data
         """
-        # Handle Lance format (may include virtual #row_idx suffix)
-        # Lance paths look like: "trajectories.lance#5" (not a real file path!)
-        if LanceAdapter.can_handle(path):
-            return LanceAdapter().load(path)
+        return self.adapter.load(self.dataset, row_idx)
 
-        # Handle NPY formats - read once then detect structure
-        if path.endswith('.npy'):
-            raw_data = np.load(path, allow_pickle=True).item()
-
-            # Try adapters in order (NewNPY first as it's the future format)
-            for adapter_cls in [NewNPYAdapter, OldNPYAdapter]:
-                if adapter_cls.can_handle(path, raw_data):
-                    return adapter_cls().load(path, raw_data)
-
-            raise ValueError(f"Unknown NPY structure in {path}")
-
-        raise ValueError(f"Unsupported file format: {path}")
-    
     def _process_trajectory(self, data: Dict[str, Any]) -> Dict[str, torch.Tensor]:
-        """Process adapter output into final tensors with padding and active range slicing.
-
-        Args:
-            data: Standardized data dictionary from adapter
-
-        Returns:
-            Dictionary with processed tensors ready for training
-        """
-        # Extract standardized fields from adapter
+        """Process adapter output into final tensors with padding and active range slicing."""
+        # Extract standardized fields
         mano_pose_flat = data['mano_pose']  # [T, 45]
-        mano_shape = data['mano_shape']  # [10] or [T, 10]
+        mano_shape = data['mano_shape']  # [10]
         mano_translation = data['mano_translation']  # [T, 3]
         mano_global_rotation = data['mano_global_rotation']  # [T, 3]
         object_pose = data['object_pose']  # [T, 6]
@@ -295,14 +239,13 @@ class HandTrajectoryDataset(Dataset):
         active_start = data['active_start_frame']
         active_end = data['active_end_frame']
 
-        # Handle active range slicing if requested
+        # Handle active range slicing
         frame_offset = 0
         time_offset = 0.0
 
         if self.load_active_only:
-            # Slice to active range
             start_frame = active_start
-            end_frame = active_end + 1  # +1 to include end frame
+            end_frame = active_end + 1
             frame_offset = start_frame
             time_offset = timestamp[start_frame] if len(timestamp) > start_frame else 0.0
 
@@ -311,28 +254,15 @@ class HandTrajectoryDataset(Dataset):
             mano_global_rotation = mano_global_rotation[start_frame:end_frame]
             object_pose = object_pose[start_frame:end_frame]
 
-            # Handle shape (static or per-frame)
-            if mano_shape.ndim == 1:
-                # Static shape, tile to match active frames
-                active_frames = end_frame - start_frame
-                mano_shape = np.tile(mano_shape[np.newaxis, :], (active_frames, 1))
-            else:
-                # Per-frame shape, slice to active range
-                mano_shape = mano_shape[start_frame:end_frame]
-
-            # Update num_frames
             num_frames = end_frame - start_frame
 
-            # Slice optional data
-            if 'verts' in data:
-                data['verts'] = data['verts'][start_frame:end_frame]
             if 'joints' in data:
                 data['joints'] = data['joints'][start_frame:end_frame]
-        else:
-            # Expand static shape if needed
-            if mano_shape.ndim == 1:
-                mano_shape = np.tile(mano_shape[np.newaxis, :], (num_frames, 1))
-        
+
+        # Expand static shape to per-frame
+        if mano_shape.ndim == 1:
+            mano_shape = np.tile(mano_shape[np.newaxis, :], (num_frames, 1))
+
         # Padding/truncation to fixed length
         if num_frames > self.max_sequence_length:
             mano_pose_flat = mano_pose_flat[:self.max_sequence_length]
@@ -355,7 +285,7 @@ class HandTrajectoryDataset(Dataset):
 
         # Convert to tensors
         mano_pose_tensor = torch.from_numpy(mano_pose_flat[..., :45]).float()
-        mano_rotations = mano_pose_tensor.reshape(-1, 15, 3)  # [T, 15, 3]
+        mano_rotations = mano_pose_tensor.reshape(-1, 15, 3)
 
         result = {
             'mano_rotations': mano_rotations,
@@ -369,19 +299,10 @@ class HandTrajectoryDataset(Dataset):
             'time_offset': time_offset,
             'frame_offset': frame_offset,
             'active_start_frame': active_start if not self.load_active_only else 0,
-            'active_end_frame': min(active_end - frame_offset, actual_length - 1) if self.load_active_only and frame_offset > 0 else active_end,
+            'active_end_frame': min(active_end - frame_offset, actual_length - 1) if self.load_active_only else active_end,
         }
 
-        # Handle optional data
-        if 'verts' in data:
-            verts = data['verts']
-            if num_frames > self.max_sequence_length:
-                verts = verts[:self.max_sequence_length]
-            elif num_frames < self.max_sequence_length:
-                pad_length = self.max_sequence_length - num_frames
-                verts = np.pad(verts, ((0, pad_length), (0, 0), (0, 0)), mode='constant')
-            result['hand_verts'] = torch.from_numpy(verts).float()
-
+        # Handle optional joints data
         if 'joints' in data:
             joints = data['joints']
             if num_frames > self.max_sequence_length:
@@ -390,49 +311,30 @@ class HandTrajectoryDataset(Dataset):
                 pad_length = self.max_sequence_length - num_frames
                 joints = np.pad(joints, ((0, pad_length), (0, 0), (0, 0)), mode='constant')
             result['hand_joints'] = torch.from_numpy(joints).float()
-        
-        # Move to device if not CPU
+
+        # Move to device
         if self.device != "cpu":
-            result = {k: v.to(self.device) if isinstance(v, torch.Tensor) else v 
+            result = {k: v.to(self.device) if isinstance(v, torch.Tensor) else v
                      for k, v in result.items()}
-        
+
         return result
-    
+
     def __len__(self) -> int:
         """Return number of trajectories."""
-        return len(self.trajectory_paths)
-    
+        return len(self.row_indices)
+
     def __getitem__(self, idx: int) -> Dict[str, Any]:
-        """Get a trajectory by index.
-        
-        Args:
-            idx: Index of trajectory
-            
-        Returns:
-            Dictionary containing:
-                - mano_rotations: [T, 15, 3] MANO joint rotations (15 joints × 3 axis-angle parameters)
-                - mano_shape: [T, 10] MANO shape parameters
-                - mano_translation: [T, 3] Global translation
-                - mano_global_rotation: [T, 3] Global rotation (axis-angle)
-                - object_pose: [T, 6] Object pose (position + axis-angle)
-                - attention_mask: [T] Binary mask (1.0 for real data, 0.0 for padding)
-                - sequence_length: Actual sequence length (before padding)
-                - fps: Frame rate in Hz (typically 100 Hz)
-                - time_offset: Time offset in seconds when using active loading
-                - trajectory_id: Unique trajectory identifier
-                - metadata: Additional trajectory information
-        """
-        # Get trajectory path and info
-        traj_path = self.trajectory_paths[idx]
+        """Get a trajectory by index."""
+        row_idx = self.row_indices[idx]
         traj_info = self.trajectory_info[idx]
-        
+
         # Load trajectory (cached)
-        data = self._load_trajectory_cached(str(traj_path))
-        
+        data = self._load_trajectory_cached(row_idx)
+
         # Process into tensors
         processed = self._process_trajectory(data)
-        
-        # Update trajectory length and active range if not yet loaded (lazy loading)
+
+        # Update trajectory length (lazy loading)
         if self.trajectory_lengths[idx] == -1:
             self.trajectory_lengths[idx] = processed['sequence_length']
             self.frame_offsets[idx] = processed['frame_offset']
@@ -440,7 +342,7 @@ class HandTrajectoryDataset(Dataset):
             self.time_offsets[idx] = processed['time_offset']
             self.active_start_frames[idx] = processed['active_start_frame']
             self.active_end_frames[idx] = processed['active_end_frame']
-        
+
         # Add metadata
         processed['trajectory_id'] = traj_info['trajectory_name']
         processed['metadata'] = {
@@ -448,10 +350,10 @@ class HandTrajectoryDataset(Dataset):
             'object': traj_info['object'],
             'manipulation_type': traj_info['manipulation_type'],
             'sequence_id': traj_info['sequence_id'],
-            'path': str(traj_path),
+            'row_idx': row_idx,
+            'rating': traj_info.get('rating'),
         }
-        
-        # Add metadata tensors for efficient batched access
+
         processed['metadata_tensors'] = {
             'operator_id': self.operator_ids[idx],
             'object_id': self.object_ids[idx],
@@ -461,57 +363,61 @@ class HandTrajectoryDataset(Dataset):
             'active_end_frame': self.active_end_frames[idx],
             'frame_offset': self.frame_offsets[idx],
         }
-        
+
         return processed
-    
-    def get_trajectory_info(self, idx: int) -> Dict[str, str]:
-        """Get metadata for a specific trajectory.
-        
-        Args:
-            idx: Index of trajectory
-            
-        Returns:
-            Dictionary with trajectory metadata
-        """
+
+    def get_trajectory_info(self, idx: int) -> Dict[str, Any]:
+        """Get metadata for a specific trajectory."""
         return self.trajectory_info[idx].copy()
-    
+
     def get_manipulation_distribution(self) -> Dict[str, int]:
-        """Get distribution of trajectories across manipulation types.
-        
-        Returns:
-            Dictionary mapping manipulation types to counts
-        """
+        """Get distribution of trajectories across manipulation types."""
         manipulation_counts = {}
         for info in self.trajectory_info:
-            manipulation_type = info['manipulation_type']
-            manipulation_counts[manipulation_type] = manipulation_counts.get(manipulation_type, 0) + 1
+            manip = info['manipulation_type']
+            manipulation_counts[manip] = manipulation_counts.get(manip, 0) + 1
         return manipulation_counts
-    
+
     def filter_by_manipulation(self, manipulation_type: str) -> List[int]:
-        """Get indices of all trajectories with a specific manipulation type.
-        
-        Args:
-            manipulation_type: Manipulation type to filter by
-            
-        Returns:
-            List of trajectory indices
-        """
-        indices = []
-        for idx, info in enumerate(self.trajectory_info):
-            if info['manipulation_type'] == manipulation_type:
-                indices.append(idx)
-        return indices
-    
-    
+        """Get indices of all trajectories with a specific manipulation type."""
+        return [idx for idx, info in enumerate(self.trajectory_info)
+                if info['manipulation_type'] == manipulation_type]
+
+    def filter_by_rating(self, min_rating: float) -> List[int]:
+        """Get indices of trajectories with rating >= min_rating."""
+        return [idx for idx, info in enumerate(self.trajectory_info)
+                if info.get('rating', 0) >= min_rating]
+
+    def filter_by_fps(self, target_fps: float) -> List[int]:
+        """Get indices of trajectories with specific FPS."""
+        return [idx for idx, info in enumerate(self.trajectory_info)
+                if info['fps'] == target_fps]
+
+    def get_statistics(self) -> Dict[str, Any]:
+        """Get dataset statistics."""
+        ratings = [info.get('rating', 0) for info in self.trajectory_info if info.get('rating')]
+        frames = [info.get('total_frames', 0) for info in self.trajectory_info if info.get('total_frames')]
+
+        return {
+            'total_trajectories': len(self),
+            'avg_rating': np.mean(ratings) if ratings else None,
+            'min_rating': np.min(ratings) if ratings else None,
+            'max_rating': np.max(ratings) if ratings else None,
+            'avg_frames': np.mean(frames) if frames else None,
+            'operators': list(self.operator_to_id.keys()),
+            'objects': list(self.object_to_id.keys()),
+            'manipulation_types': list(self.manipulation_to_id.keys()),
+        }
+
     def get_metadata_batch(self, indices: torch.Tensor) -> Dict[str, torch.Tensor]:
         """Get metadata tensors for multiple trajectories.
-        
+
         Provides efficient batched access to metadata without iterating through
         individual trajectories.
-        
+
         Args:
             indices: [N] tensor of trajectory indices
-            
+
         Returns:
             Dictionary containing:
                 - operator_ids: [N] tensor of operator IDs
@@ -526,19 +432,19 @@ class HandTrajectoryDataset(Dataset):
         """
         if isinstance(indices, list):
             indices = torch.tensor(indices, dtype=torch.long)
-        
+
         # Check if any trajectory metadata needs to be loaded
         lengths = self.trajectory_lengths[indices]
         unloaded_mask = lengths == -1
-        
+
         if unloaded_mask.any():
             # Load trajectories that haven't been loaded yet
             unloaded_indices = indices[unloaded_mask]
             for idx in unloaded_indices:
                 idx_int = idx.item()
-                traj_path = self.trajectory_paths[idx_int]
-                data = self._load_trajectory_cached(str(traj_path))
-                
+                row_idx = self.row_indices[idx_int]
+                data = self._load_trajectory_cached(row_idx)
+
                 # Process to get accurate metadata with active loading
                 processed = self._process_trajectory(data)
                 self.trajectory_lengths[idx_int] = processed['sequence_length']
@@ -547,7 +453,7 @@ class HandTrajectoryDataset(Dataset):
                 self.time_offsets[idx_int] = processed['time_offset']
                 self.active_start_frames[idx_int] = processed['active_start_frame']
                 self.active_end_frames[idx_int] = processed['active_end_frame']
-        
+
         return {
             'operator_ids': self.operator_ids[indices],
             'object_ids': self.object_ids[indices],

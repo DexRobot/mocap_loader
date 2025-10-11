@@ -9,13 +9,27 @@ class DataAdapter(ABC):
     converting them to a standardized internal format.
     """
 
+    @staticmethod
     @abstractmethod
-    def load(self, path: str, raw_data: Optional[Dict] = None) -> Dict[str, Any]:
+    def open_dataset(path: str):
+        """Open a dataset from the given path.
+
+        Args:
+            path: Path to dataset file
+
+        Returns:
+            Dataset object that can be used with load()
+        """
+        pass
+
+    @abstractmethod
+    def load(self, dataset, row_idx: int, raw_data: Optional[Dict] = None) -> Dict[str, Any]:
         """Load and convert trajectory data to standard format.
 
         Args:
-            path: Path to data file
-            raw_data: Optional pre-loaded raw data to avoid re-reading file
+            dataset: Dataset object (from open_dataset)
+            row_idx: Row index of the trajectory in the dataset
+            raw_data: Optional pre-loaded raw data to avoid re-reading
 
         Returns:
             Dictionary with standardized fields:
