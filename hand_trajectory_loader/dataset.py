@@ -245,13 +245,20 @@ class HandTrajectoryDataset(Dataset):
         """Load trajectory using appropriate adapter.
 
         Args:
-            path: Path to data file
+            path: Path to data file. For Lance format, may be a virtual path
+                  like "dataset.lance#row_idx" to specify which trajectory to load.
 
         Returns:
             Dictionary with standardized data from adapter
+
+        Note:
+            Lance format uses a special virtual path convention "dataset.lance#row_idx"
+            because unlike NPY (1 file = 1 trajectory), Lance stores all trajectories
+            in a single dataset. The LanceAdapter knows how to parse this format.
         """
-        # Handle Lance format
-        if path.endswith('.lance'):
+        # Handle Lance format (may include virtual #row_idx suffix)
+        # Lance paths look like: "trajectories.lance#5" (not a real file path!)
+        if LanceAdapter.can_handle(path):
             return LanceAdapter().load(path)
 
         # Handle NPY formats - read once then detect structure
