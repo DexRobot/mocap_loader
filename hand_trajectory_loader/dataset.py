@@ -6,7 +6,7 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
-from .adapters import LanceAdapter
+from .adapters import LanceAdapter, ParquetAdapter
 
 
 class HandTrajectoryDataset(Dataset):
@@ -65,11 +65,16 @@ class HandTrajectoryDataset(Dataset):
         self.verbose = verbose
 
         if not self.lance_path.exists():
-            raise FileNotFoundError(f"Lance dataset not found: {self.lance_path}")
+            raise FileNotFoundError(f"Dataset not found: {self.lance_path}")
 
-        # Open Lance dataset (single open, shared by all loads)
-        self.dataset = LanceAdapter.open_dataset(str(self.lance_path))
-        self.adapter = LanceAdapter()
+        # Auto-detect format and select adapter
+        if str(self.lance_path).endswith('.parquet'):
+            self.adapter = ParquetAdapter()
+            self.dataset = ParquetAdapter.open_dataset(str(self.lance_path))
+        else:
+            # Default to Lance format
+            self.adapter = LanceAdapter()
+            self.dataset = LanceAdapter.open_dataset(str(self.lance_path))
 
         # Discover trajectories from Lance metadata
         self.row_indices = []
@@ -90,21 +95,28 @@ class HandTrajectoryDataset(Dataset):
             print(f"  Cache size: {self.cache_size}")
 
     def _discover_trajectories(self):
-        """Discover trajectories from Lance metadata.
+        """Discover trajectories from metadata.
 
-        Reads all trajectory_meta_data from Lance dataset (~2ms for 79 rows)
+        Reads all trajectory_meta_data from dataset (~2ms for 79 rows)
         and builds in-memory index based on filtering criteria.
         """
-        # Read all metadata (very fast! ~2ms for 79 trajectories)
-        metadata_table = self.dataset.to_table(columns=['trajectory_meta_data'])
-        total_rows = metadata_table.num_rows
+        # Read all metadata (format-agnostic)
+        if hasattr(self.dataset, 'to_table'):
+            # Lance Dataset: has to_table() method
+            metadata_table = self.dataset.to_table(columns=['trajectory_meta_data'])
+            metadata_column = metadata_table.column('trajectory_meta_data')
+        else:
+            # Parquet Table: already is a table
+            metadata_column = self.dataset.column('trajectory_meta_data')
+
+        total_rows = len(metadata_column)
 
         if self.verbose:
             print(f"  Reading {total_rows} trajectory metadata from Lance...")
 
         # Build trajectory list with filtering
         for row_idx in range(total_rows):
-            meta = metadata_table['trajectory_meta_data'][row_idx].as_py()
+            meta = metadata_column[row_idx].as_py()
             source = meta['mocap_raw_data_source']
 
             # Apply filtering criteria
