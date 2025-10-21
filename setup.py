@@ -15,7 +15,14 @@ setup(
     install_requires=[
         "torch>=1.10.0",
         "numpy>=1.19.0",
-        "scipy>=1.7.0",  # For rotation conversions
+        "scipy>=1.7.0",
+        "pylance>=0.9.0",
+        "pyarrow>=10.0.0",
+        "tqdm",
+        "huggingface_hub>=0.19.0",
+        "open3d>=0.16.0",
+        "trimesh>=3.20.0",
+        "pytest>=6.0",
     ],
     extras_require={
         "dev": [
