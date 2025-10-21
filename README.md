@@ -23,6 +23,31 @@ The custom RL buffer addresses these requirements that standard DataLoaders cann
 pip install -e .
 ```
 
+## Quick Start
+
+```python
+from hand_trajectory_loader import HandTrajectoryDataset, create_dataloader
+
+# Download dataset first (see Downloading Dataset section below)
+# Or set MANO_DATASET_PATH=/path/to/dataset.lance
+
+# Load dataset
+dataset = HandTrajectoryDataset()
+
+# Create DataLoader
+dataloader = create_dataloader(dataset, batch_size=32, shuffle=True)
+
+# Training loop
+for batch in dataloader:
+    mano_rotations = batch['mano_rotations']      # [B, T, 15, 3]
+    object_pose = batch['object_pose']            # [B, T, 6]
+    attention_mask = batch['attention_mask']      # [B, T]
+
+    # Your model training here
+    predictions = model(mano_rotations, object_pose)
+    loss = criterion(predictions, targets)
+```
+
 ## Downloading Dataset
 
 Download the DexCanvas dataset from HuggingFace Hub:
