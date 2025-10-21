@@ -14,8 +14,8 @@ Dependencies:
 
 Example:
     python examples/visualize_trajectory.py dataset.parquet 0 \\
-        --mano-model /path/to/MANO_RIGHT.pkl \\
-        --object /path/to/object.stl \\
+        --mano-model assets/mano/models/MANO_RIGHT.pkl \\
+        --object assets/objects/cube1.stl \\
         --show-joints \\
         --max-sequence-length 2048
 """
@@ -381,13 +381,13 @@ def main():
         epilog="""
 Example:
   python examples/visualize_trajectory.py dataset.parquet 0 \\
-    --mano-model /path/to/MANO_RIGHT.pkl \\
-    --object /path/to/object.stl \\
+    --mano-model assets/mano/models/MANO_RIGHT.pkl \\
+    --object assets/objects/cube1.stl \\
     --show-joints \\
     --max-sequence-length 2048
 
 Notes:
-  - MANO model file is required (download from MANO website)
+  - MANO models and object meshes are available in the assets submodule
   - Default max-sequence-length is 2048 for full visualization
   - Use larger values if your trajectories are longer
         """

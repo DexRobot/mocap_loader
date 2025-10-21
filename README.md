@@ -267,9 +267,43 @@ columns = [
 
 This selective reading provides a 23x speedup compared to loading all columns.
 
+## Visualization
+
+Visualize hand trajectories with 3D rendering using Open3D:
+
+```bash
+# Clone with submodules to get MANO models and object meshes
+git clone --recursive git@192.168.10.116:ai/hand_trajectory_loader.git
+
+# Or if already cloned, initialize submodules
+git submodule update --init --recursive
+
+# Install visualization dependencies
+pip install open3d trimesh scipy
+
+# Visualize a trajectory
+python examples/visualize_trajectory.py dataset.parquet 0 \
+    --mano-model assets/mano/models/MANO_RIGHT.pkl \
+    --object assets/objects/cube1.stl \
+    --show-joints \
+    --max-sequence-length 2048
+```
+
+### Visualization Controls
+- **SPACE** - Pause/Resume animation
+- **M** - Toggle hand mesh visibility
+- **O** - Toggle object mesh visibility
+- **Q** - Quit (or close window)
+
+### Available Assets
+The `assets` submodule contains:
+- MANO models: `assets/mano/models/MANO_LEFT.pkl`, `MANO_RIGHT.pkl`
+- Object meshes: `assets/objects/*.stl` (cube, cylinder, sphere, etc.)
+
 ## Examples
 
 See complete working examples:
+- `examples/visualize_trajectory.py` - 3D visualization of hand trajectories
 - `examples/object_prediction.py` - Supervised learning for trajectory prediction
 - `examples/rl_training.py` - Parallel RL environment training
 
