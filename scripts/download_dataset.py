@@ -62,7 +62,7 @@ class DatasetDownloader:
         elif os.environ.get('HF_TOKEN'):
             login(token=os.environ['HF_TOKEN'])
 
-    def download(self, filename: str = "data.parquet") -> Path:
+    def download(self, filename: str = "mocap_ver0.1.parquet") -> Path:
         """
         Download dataset from HuggingFace
 
@@ -213,8 +213,8 @@ Examples:
     parser.add_argument(
         '--filename',
         type=str,
-        default='data.parquet',
-        help='Filename to download (default: data.parquet)'
+        default='mocap_ver0.1.parquet',
+        help='Filename to download (default: mocap_ver0.1.parquet)'
     )
     parser.add_argument(
         '--token',

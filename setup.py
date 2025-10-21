@@ -14,7 +14,7 @@ setup(
     python_requires=">=3.7",
     install_requires=[
         "torch>=1.10.0",
-        "numpy>=1.19.0",
+        "numpy>=1.19.0,<1.24",
         "scipy>=1.7.0",
         "pylance>=0.9.0",
         "pyarrow>=10.0.0",
@@ -23,6 +23,7 @@ setup(
         "open3d>=0.16.0",
         "trimesh>=3.20.0",
         "pytest>=6.0",
+        "chumpy",
     ],
     extras_require={
         "dev": [
