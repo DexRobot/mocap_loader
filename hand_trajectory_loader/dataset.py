@@ -270,6 +270,8 @@ class HandTrajectoryDataset(Dataset):
 
             if 'joints' in data:
                 data['joints'] = data['joints'][start_frame:end_frame]
+            if 'mesh_vertices' in data:
+                data['mesh_vertices'] = data['mesh_vertices'][start_frame:end_frame]
 
         # Expand static shape to per-frame
         if mano_shape.ndim == 1:
@@ -323,6 +325,16 @@ class HandTrajectoryDataset(Dataset):
                 pad_length = self.max_sequence_length - num_frames
                 joints = np.pad(joints, ((0, pad_length), (0, 0), (0, 0)), mode='constant')
             result['hand_joints'] = torch.from_numpy(joints).float()
+
+        # Handle optional mesh_vertices data
+        if 'mesh_vertices' in data:
+            mesh_vertices = data['mesh_vertices']
+            if num_frames > self.max_sequence_length:
+                mesh_vertices = mesh_vertices[:self.max_sequence_length]
+            elif num_frames < self.max_sequence_length:
+                pad_length = self.max_sequence_length - num_frames
+                mesh_vertices = np.pad(mesh_vertices, ((0, pad_length), (0, 0), (0, 0)), mode='constant')
+            result['mesh_vertices'] = torch.from_numpy(mesh_vertices).float()
 
         # Move to device
         if self.device != "cpu":

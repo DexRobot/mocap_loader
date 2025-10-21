@@ -55,17 +55,33 @@ class ParquetAdapter(DataAdapter):
 
         # Extract hand joint data (Parquet uses nested dict structure)
         seq_info = data_dict['sequence_info'][0]
-        mano_pose = np.array(seq_info['hand_joint']['finger_pose'])  # [T, 45]
+
+        # Handle finger_pose - support both 45D (generated) and 48D (captured)
+        mano_pose_raw = np.array(seq_info['hand_joint']['finger_pose'])
+        if mano_pose_raw.shape[-1] == 48:
+            # Captured format: 48D, take first 45 dimensions
+            mano_pose = mano_pose_raw[..., :45]
+        elif mano_pose_raw.shape[-1] == 45:
+            # Generated format: 45D, use as is
+            mano_pose = mano_pose_raw
+        else:
+            raise ValueError(f"Unexpected finger_pose dimension: {mano_pose_raw.shape[-1]}, expected 45 or 48")
+
         mano_translation = np.array(seq_info['hand_joint']['position'])  # [T, 3]
         mano_global_rotation = np.array(seq_info['hand_joint']['rotation'])  # [T, 3]
 
         # Extract shape from metadata (static)
         mano_shape = np.array(meta.get('mano_hand_shape', np.zeros(10)))
 
-        # Extract object pose
-        obj_position = np.array(seq_info['object_info']['position'])  # [T, 3]
-        obj_euler = np.array(seq_info['object_info']['euler_angle'])  # [T, 3]
-        object_pose = np.concatenate([obj_position, obj_euler], axis=-1)  # [T, 6]
+        # Handle object_info - support both formats
+        if 'pose' in seq_info['object_info']:
+            # Captured format: pose is already (T, 6) with position + rotation combined
+            object_pose = np.array(seq_info['object_info']['pose'])  # [T, 6]
+        else:
+            # Generated format: separate position and euler_angle
+            obj_position = np.array(seq_info['object_info']['position'])  # [T, 3]
+            obj_euler = np.array(seq_info['object_info']['euler_angle'])  # [T, 3]
+            object_pose = np.concatenate([obj_position, obj_euler], axis=-1)  # [T, 6]
 
         # Extract timestamps
         timestamp_raw = seq_info['timestamp']
@@ -103,6 +119,16 @@ class ParquetAdapter(DataAdapter):
                 result['joints'] = joints  # Already [T, 21, 3]
             elif joints.ndim == 2:  # [T, 63]
                 result['joints'] = joints.reshape(-1, 21, 3)
+
+        # Add mesh_vertices if available
+        vertices_raw = seq_info['mano_model_output'].get('mesh_vertices')
+        if vertices_raw is not None and len(vertices_raw) > 0:
+            vertices = np.array(vertices_raw)
+            # Handle different possible shapes
+            if vertices.ndim == 3 and vertices.shape[1:] == (778, 3):
+                result['mesh_vertices'] = vertices  # Already [T, 778, 3]
+            elif vertices.ndim == 2:  # [T, 2334] - flattened format
+                result['mesh_vertices'] = vertices.reshape(-1, 778, 3)
 
         return result
 
