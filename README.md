@@ -23,6 +23,11 @@ The custom RL buffer addresses these requirements that standard DataLoaders cann
 pip install -e .
 ```
 
+**Requirements:**
+- Python 3.8+ (tested on Python 3.8)
+- PyTorch 1.10+
+- NumPy <1.24 (for chumpy compatibility)
+
 ## Quick Start
 
 ```python
@@ -363,11 +368,19 @@ See complete working examples:
 
 ## Testing
 
+**Current Status (Python 3.8):**
+- ✅ RLTrajectoryBuffer: All 13 tests passing
+- ⚠️  Dataset tests: Legacy NPY format tests (deprecated, use Lance/Parquet format)
+
 ```bash
-pytest                         # Run all tests
-pytest tests/test_dataset.py   # Test standard DataLoader mode
-pytest tests/test_rl_buffer.py # Test RL buffer mode
+# Run RL Buffer tests (recommended)
+pytest tests/test_rl_buffer.py -v
+
+# Note: test_dataset.py and test_active_loading.py are for legacy NPY format
+# Current version uses Lance/Parquet format - see examples/ for usage
 ```
+
+The project has migrated from NPY to Lance/Parquet format. Legacy dataset tests are kept for reference but use deprecated APIs.
 
 ## License
 

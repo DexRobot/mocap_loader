@@ -1,0 +1,27 @@
+# Include essential files
+include README.md
+include LICENSE
+include requirements.txt
+include pyproject.toml
+include pytest.ini
+
+# Include package data
+recursive-include hand_trajectory_loader *.py
+
+# Include examples
+recursive-include examples *.py
+
+# Include scripts
+recursive-include scripts *.py
+
+# Exclude development and build files
+exclude .gitignore
+exclude .gitmodules
+recursive-exclude * __pycache__
+recursive-exclude * *.py[cod]
+recursive-exclude * *.so
+recursive-exclude * .DS_Store
+recursive-exclude tests *
+recursive-exclude .github *
+recursive-exclude assets *
+exclude hand_trajectory_loader.egg-info/*

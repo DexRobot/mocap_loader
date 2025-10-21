@@ -1,0 +1,78 @@
+[build-system]
+requires = ["setuptools>=45", "wheel", "setuptools_scm[toml]>=6.2"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hand-trajectory-loader"
+version = "0.1.0"
+description = "PyTorch Dataset loader for human hand motion capture trajectories"
+readme = "README.md"
+requires-python = ">=3.7"
+license = {text = "MIT"}
+authors = [
+    {name = "Hand Trajectory Loader Team"}
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.7",
+    "Programming Language :: Python :: 3.8",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+]
+
+dependencies = [
+    "torch>=1.10.0",
+    "numpy>=1.19.0,<1.24",
+    "scipy>=1.7.0",
+    "pylance>=0.9.0",
+    "pyarrow>=10.0.0",
+    "tqdm",
+    "huggingface_hub>=0.19.0",
+    "open3d>=0.16.0",
+    "trimesh>=3.20.0",
+    "pytest>=6.0",
+    "chumpy",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=6.0",
+    "pytest-cov",
+    "black",
+    "isort",
+    "flake8",
+]
+examples = [
+    "tqdm",
+    "matplotlib",
+]
+
+[project.urls]
+Homepage = "http://192.168.10.116/ai/hand_trajectory_loader"
+Repository = "git@192.168.10.116:ai/hand_trajectory_loader.git"
+"Issue Tracker" = "http://192.168.10.116/ai/hand_trajectory_loader/-/issues"
+
+[tool.setuptools]
+packages = ["hand_trajectory_loader", "hand_trajectory_loader.adapters"]
+
+[tool.setuptools.package-data]
+hand_trajectory_loader = ["py.typed"]
+
+[tool.black]
+line-length = 100
+target-version = ['py37', 'py38', 'py39', 'py310']
+
+[tool.isort]
+profile = "black"
+line_length = 100
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+addopts = "-v --strict-markers"
