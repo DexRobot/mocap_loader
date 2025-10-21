@@ -332,13 +332,13 @@ git clone --recursive git@192.168.10.116:ai/hand_trajectory_loader.git
 # Or if already cloned, initialize submodules
 git submodule update --init --recursive
 
-# Install visualization dependencies
-pip install open3d trimesh scipy
+# Install visualization dependencies (or use pip install -e . to install all deps)
+pip install open3d trimesh scipy chumpy
 
-# Visualize a trajectory
-python examples/visualize_trajectory.py dataset.parquet 0 \
+# Visualize a trajectory (use your downloaded dataset path)
+python examples/visualize_trajectory.py ~/.dexcanvas/datasets/mocap_ver0.1.parquet 0 \
     --mano-model assets/mano/models/MANO_RIGHT.pkl \
-    --object assets/objects/cube1.stl \
+    --object assets/objects/cube2.stl \
     --show-joints \
     --max-sequence-length 2048
 ```
