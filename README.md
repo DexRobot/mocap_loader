@@ -23,6 +23,35 @@ The custom RL buffer addresses these requirements that standard DataLoaders cann
 pip install -e .
 ```
 
+## Downloading Dataset
+
+Download the DexCanvas dataset from HuggingFace Hub:
+
+```bash
+# Install download dependencies
+pip install huggingface_hub tqdm
+
+# Download dataset (public)
+python scripts/download_dataset.py --repo-id DEXROBOT/DexCanvas
+
+# Download to specific directory
+python scripts/download_dataset.py \
+    --repo-id DEXROBOT/DexCanvas \
+    --output-dir ./data
+
+# For private datasets, authenticate first
+huggingface-cli login
+# Or provide token directly
+python scripts/download_dataset.py \
+    --repo-id DEXROBOT/DexCanvas \
+    --token YOUR_HF_TOKEN
+```
+
+The download script will:
+- Download the dataset to `~/.dexcanvas/datasets/` (or your specified directory)
+- Verify the downloaded file integrity
+- Provide instructions to set `MANO_DATASET_PATH`
+
 ## Configuration
 
 ### Dataset Path
